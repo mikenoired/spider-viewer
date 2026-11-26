@@ -52,8 +52,8 @@ export function SnapshotImportForm({ snapshot }: { snapshot: SnapshotSummaryView
 				<CardHeader>
 					<CardTitle>Импорт графа из workbook</CardTitle>
 					<CardDescription>
-						Поддерживаются файлы Excel и LibreOffice Calc с листом «Общ» или кабельной базой ПСЭ. Для базы ПСЭ
-						помещения распределяются по отметкам этажей по координатам начала и конца кабелей.
+						Поддерживаются файлы Excel и LibreOffice Calc с листом «Общ» или кабельной базой ПСЭ. Карта ПСЭ
+						использует зоны из таблицы и распределяет помещения по отметкам.
 					</CardDescription>
 				</CardHeader>
 				<CardContent>

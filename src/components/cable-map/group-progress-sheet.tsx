@@ -377,7 +377,8 @@ function CableProgressEditor({
 				</div>
 				<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
 					{metaParts.length > 0 ? <span>{metaParts.join(" / ")}</span> : null}
-					<span>Куда: {cable.toRoom || "-"}</span>
+					<span>Куда: {cable.toRoom || "—"}</span>
+					{cable.toZone !== undefined ? <span>Зона назначения: {cable.toZone || "Не указана"}</span> : null}
 					<span>Ниток: {cable.threadCount}</span>
 					<span>Длина: {Math.round(cable.totalLength)} м</span>
 				</div>

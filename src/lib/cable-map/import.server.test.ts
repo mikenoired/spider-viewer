@@ -365,6 +365,57 @@ describe("workbook import validation", () => {
 		expect(read([...sourceRows].reverse())).toEqual([...expected].reverse());
 	});
 
+	it("imports the zoned PSE register and keeps the mounting mark and blank destination zone", () => {
+		const headers = [
+			"Наименование",
+			"№ кабеля",
+			"Марка кабеля",
+			"Марка кабеля",
+			"Откуда (оборудование)",
+			"Откуда (помещение)",
+			"Откуда (зона)",
+			"Z начало",
+			"Куда (помещение)",
+			"Куда (зона)",
+			"Z конец",
+			"Длина проектная, м",
+			"Трассировка",
+		];
+		const rows = parseWorkbookRows(
+			"zones.xlsx",
+			createWorkbookBuffer(
+				[
+					[],
+					headers,
+					["Журнал", "1", "К1", "Тип 1", "Устройство", "А100", "ЗКД", "3.6", "А100", "ГО", "19.34", "12", ""],
+					["Журнал", "1", "К2", "Тип 1", "Устройство", "А100", "ЗСД", "6.6", "А100", "", "25.7", "21", ""],
+				],
+				"Лист1"
+			)
+		);
+		expect(rows).toHaveLength(2);
+		expect(rows[0]).toMatchObject({
+			sourceRowIndex: 3,
+			cableLabel: "К1",
+			identityMarking: "К1",
+			fromZone: "ЗКД",
+			toZone: "ГО",
+			graphSide: "dirty",
+			level: "3,6",
+			pseDestinationFloor: { level: "Гермообъём · 19,34" },
+			totalLength: 12,
+		});
+		expect(rows[1]).toMatchObject({
+			cableLabel: "К2",
+			identityMarking: "К2",
+			fromZone: "ЗСД",
+			toZone: "",
+			graphSide: "clean",
+			level: "6,6",
+		});
+		expect(getCableExternalKey(rows[0]!)).not.toBe(getCableExternalKey(rows[1]!));
+	});
+
 	it("parses a valid ods row", () => {
 		const rows = parseWorkbookRows("report.ods", createWorkbookBufferForType(createWorkbookRows(), "ods"));
 

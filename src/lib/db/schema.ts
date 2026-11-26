@@ -111,6 +111,7 @@ export const importSnapshots = pgTable(
 			.$type<{
 				levels: string[];
 				showDestinationRooms?: boolean;
+				showZones?: boolean;
 				sides: Array<{
 					side: "dirty" | "clean";
 					groupCount: number;

@@ -17,7 +17,7 @@ import {
 import { archiveUpload } from "@/lib/uploads.server";
 import { enToRuVisual } from "@/lib/utils";
 
-import { buildPseRoomFloors, type PseFloor, pseUnknownFloor } from "./pse-floors";
+import { buildPseRoomFloors, getPseRoomKey, type PseFloor, pseUnknownFloor } from "./pse-floors";
 import { type SnapshotKind, supportedWorkbookExtensions, supportedWorkbookMimeTypes } from "./shared";
 
 type GraphSide = (typeof graphSideEnum.enumValues)[number];
@@ -26,6 +26,7 @@ type GraphSubzone = (typeof graphSubzoneEnum.enumValues)[number] | null;
 type ParsedCableRow = {
 	identityMarking?: string;
 	pseDestinationFloor?: PseFloor;
+	pseZoned?: true;
 	sourceRowIndex: number;
 	cableLabel: string;
 	cableJournal: string;
@@ -644,18 +645,33 @@ function chunkValues<T>(values: T[], size: number) {
 	return chunks;
 }
 
-// PSE registers have no zone columns: the owner assigns this format to ЧЗ.
 const pseMissingRoom = "Помещение не указано";
 
 function isPseRoom(room: string) {
 	return isMeaningfulValue(room) && !/^[-–—]+$/.test(room);
 }
 
+function getPseMarkingColumn(headers: string[]) {
+	const explicitMarking = headers.indexOf("марка кабеля (монтажная)");
+	if (explicitMarking >= 0) return explicitMarking;
+	// In the zoned register the two identical headings mean mounting mark, then factory type.
+	if (headers.includes("откуда (зона)") && headers.includes("куда (зона)")) {
+		const firstMarking = headers.indexOf("марка кабеля");
+		if (firstMarking !== headers.lastIndexOf("марка кабеля")) return firstMarking;
+	}
+	return -1;
+}
+
+function getPseZonePlacement(zone: string): { graphSide: GraphSide; graphSubzone: GraphSubzone } {
+	return zone === "ЗКД"
+		? { graphSide: "dirty", graphSubzone: "dirty" }
+		: { graphSide: "clean", graphSubzone: zone === "ЗСД" ? "clean" : null };
+}
+
 function parsePseWorkbookRows(workbook: Xlsx.WorkBook): ParsedCableRow[] | null {
 	const requiredHeaders = [
 		"наименование",
 		"№ кабеля",
-		"марка кабеля (монтажная)",
 		"откуда (оборудование)",
 		"откуда (помещение)",
 		"куда (помещение)",
@@ -673,7 +689,7 @@ function parsePseWorkbookRows(workbook: Xlsx.WorkBook): ParsedCableRow[] | null 
 		});
 		const headerIndex = rows.slice(0, 6).findIndex((row) => {
 			const headers = row.map((cell) => normalizeCellValue(cell).toLowerCase().replace(/\s+/g, " "));
-			return requiredHeaders.every((header) => headers.includes(header));
+			return getPseMarkingColumn(headers) >= 0 && requiredHeaders.every((header) => headers.includes(header));
 		});
 		if (headerIndex < 0) continue;
 		validateWorkbookRowCount(rows.length - headerIndex - 1);
@@ -681,11 +697,13 @@ function parsePseWorkbookRows(workbook: Xlsx.WorkBook): ParsedCableRow[] | null 
 			normalizeCellValue(cell).toLowerCase().replace(/\s+/g, " ")
 		);
 		const start = Xlsx.utils.decode_range(sheet["!ref"]!).s;
+		const markingColumn = getPseMarkingColumn(headers);
+		const hasZones = headers.includes("откуда (зона)") || headers.includes("куда (зона)");
 		const startZColumn = headers.indexOf("z начало");
 		const endZColumn = headers.indexOf("z конец");
 		const cablesWithHeights = rows.slice(headerIndex + 1).flatMap((source, offset) => {
 			const cell = (header: string) => normalizeCellValue(source[headers.indexOf(header)]);
-			const marking = cell("марка кабеля (монтажная)");
+			const marking = normalizeCellValue(source[markingColumn]);
 			if (!marking) return [];
 			const row = Array<string>(32).fill("");
 			row[0] = marking;
@@ -694,13 +712,15 @@ function parsePseWorkbookRows(workbook: Xlsx.WorkBook): ParsedCableRow[] | null 
 			row[7] = enToRuVisual(cell("откуда (помещение)"));
 			row[9] = cell("откуда (оборудование)");
 			row[10] = enToRuVisual(cell("куда (помещение)"));
+			if (hasZones && !isPseRoom(row[7]!)) row[7] = pseMissingRoom;
 			if (!row[7] && !row[10]) row[7] = pseMissingRoom;
 			row[11] = row[13] = cell("длина проектная, м");
 			row[12] = "1";
 			row[14] = cell("z начало") || "Уровень не указан";
-			row[15] = row[16] = "ЧЗ";
+			row[15] = hasZones ? cell("откуда (зона)") || "Зона не указана" : "ЧЗ";
+			row[16] = hasZones ? cell("куда (зона)") : "ЧЗ";
 			row[31] = cell("трассировка");
-			const parsed = parseWorkbookDataRow(row, headerIndex + offset, []);
+			const parsed = parseWorkbookDataRow(row, start.r + headerIndex + offset, []);
 			const coordinate = (column: number) =>
 				column < 0
 					? undefined
@@ -712,17 +732,23 @@ function parsePseWorkbookRows(workbook: Xlsx.WorkBook): ParsedCableRow[] | null 
 		const roomFloors = buildPseRoomFloors(
 			cablesWithHeights
 				.flatMap(({ parsed, startZ, endZ }) => [
-					{ room: parsed.fromRoom, z: startZ },
-					{ room: parsed.toRoom, z: endZ },
+					{ room: parsed.fromRoom, zone: hasZones ? parsed.fromZone : undefined, z: startZ },
+					{ room: parsed.toRoom, zone: hasZones ? parsed.toZone : undefined, z: endZ },
 				])
 				.filter(({ room }) => isPseRoom(room) && room !== pseMissingRoom)
 		);
-		return cablesWithHeights.map(({ parsed, marking }) => ({
-			...parsed,
-			...(roomFloors.get(isPseRoom(parsed.fromRoom) ? parsed.fromRoom : parsed.toRoom) ?? pseUnknownFloor),
-			identityMarking: marking,
-			pseDestinationFloor: roomFloors.get(parsed.toRoom) ?? pseUnknownFloor,
-		}));
+		return cablesWithHeights.map(({ parsed, marking }) => {
+			const sourceRoom = hasZones || isPseRoom(parsed.fromRoom) ? parsed.fromRoom : parsed.toRoom;
+			const sourceKey = getPseRoomKey(sourceRoom, hasZones ? parsed.fromZone : undefined);
+			const destinationKey = getPseRoomKey(parsed.toRoom, hasZones ? parsed.toZone : undefined);
+			return {
+				...parsed,
+				...(hasZones ? { ...getPseZonePlacement(parsed.fromZone), pseZoned: true as const } : {}),
+				...(roomFloors.get(sourceKey) ?? pseUnknownFloor),
+				identityMarking: marking,
+				pseDestinationFloor: roomFloors.get(destinationKey) ?? pseUnknownFloor,
+			};
+		});
 	}
 	return null;
 }
@@ -822,7 +848,11 @@ function aggregateGroups(rows: ParsedCableRow[]) {
 	const groups = new Map<string, AggregatedGroup>();
 	const sideSummary = new Map<GraphSide, SideSummaryState>();
 	const showDestinationRooms = Boolean(rows[0]?.pseDestinationFloor);
-	const sourceRooms = new Set(showDestinationRooms ? rows.map((row) => row.fromRoom) : []);
+	const sourceRooms = new Set(
+		showDestinationRooms
+			? rows.map((row) => getPseRoomKey(row.fromRoom, row.pseZoned ? row.fromZone : undefined))
+			: []
+	);
 
 	function getGroup(row: ParsedCableRow) {
 		const groupKey = groupKeyForRow(row);
@@ -854,7 +884,11 @@ function aggregateGroups(rows: ParsedCableRow[]) {
 	}
 
 	function updateSecondaryRoom(group: AggregatedGroup, row: ParsedCableRow) {
-		if (!isMeaningfulValue(row.toRoom) || row.toRoom === row.fromRoom || group.primaryRooms.has(row.toRoom)) {
+		if (
+			!isMeaningfulValue(row.toRoom) ||
+			(row.toRoom === row.fromRoom && group.sourceZone === row.fromZone) ||
+			group.primaryRooms.has(row.toRoom)
+		) {
 			return;
 		}
 
@@ -883,10 +917,16 @@ function aggregateGroups(rows: ParsedCableRow[]) {
 		}
 		if (!row.pseDestinationFloor) {
 			updateSecondaryRoom(group, row);
-		} else if (isPseRoom(row.toRoom) && !sourceRooms.has(row.toRoom)) {
-			const destinationGroup = getGroup({ ...row, ...row.pseDestinationFloor });
-			updateSecondaryRoom(destinationGroup, row);
-			updateSideSummary(row, row.toRoom);
+		} else if (
+			isPseRoom(row.toRoom) &&
+			(!row.pseZoned || row.toZone) &&
+			!sourceRooms.has(getPseRoomKey(row.toRoom, row.pseZoned ? row.toZone : undefined))
+		) {
+			const destination = row.pseZoned
+				? { ...row, ...getPseZonePlacement(row.toZone), fromZone: row.toZone, ...row.pseDestinationFloor }
+				: { ...row, ...row.pseDestinationFloor };
+			updateSecondaryRoom(getGroup(destination), row);
+			updateSideSummary(destination, row.toRoom);
 		}
 	}
 
@@ -1038,6 +1078,7 @@ export async function importWorkbookFromFormData(
 					levels: orderedLevels,
 					sides: sideSummary,
 					...(showDestinationRooms ? { showDestinationRooms: true } : {}),
+					...(parsedRows[0]?.pseZoned ? { showZones: true } : {}),
 				},
 				createdAt: now,
 				updatedAt: now,
@@ -1077,6 +1118,7 @@ export async function importWorkbookFromFormData(
 				const {
 					identityMarking: _identityMarking,
 					pseDestinationFloor: _pseDestinationFloor,
+					pseZoned: _pseZoned,
 					...row
 				} = parsedRow;
 				return {

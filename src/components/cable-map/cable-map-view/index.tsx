@@ -32,7 +32,14 @@ import { CableTaskImportCard } from "../cable-task-import-card";
 import { InstallationKanbanBoard } from "../installation-kanban-board";
 import { boardColumns, boardWidth } from "./config";
 import { LevelBandView } from "./level-band-view";
-import { LeftZoneHeader, MapTitle, PathHeader, RightZoneHeader, SummaryCard } from "./map-header";
+import {
+	LeftZoneHeader,
+	MapTitle,
+	PathHeader,
+	RightZoneHeader,
+	SummaryCard,
+	ZoneConnections,
+} from "./map-header";
 import { BoardPathLayer } from "./path-layer";
 import { buildBoardMetrics, buildLevelBands } from "./utils";
 
@@ -1038,6 +1045,7 @@ export function CableMapView({
 			<div className="grid gap-4 px-4">
 				<CableTaskImportCard session={session} />
 				<InstallationKanbanBoard lists={data.priorityLists} session={session} />
+				{data.zoneConnections ? <ZoneConnections connections={data.zoneConnections} /> : null}
 			</div>
 
 			<div
@@ -1300,7 +1308,7 @@ export function CableMapView({
 										paddingBottom: canvasBottomPadding,
 										paddingLeft: canvasSidePadding,
 									}}>
-									<MapTitle snapshotKind={data.snapshotKind} />
+									<MapTitle snapshotKind={data.snapshotKind} showZones={Boolean(data.zoneConnections)} />
 
 									<div className="border-b-2 border-dashed border-zinc-400/90 pb-3 pt-6 dark:border-zinc-700">
 										<div
@@ -1308,7 +1316,7 @@ export function CableMapView({
 											style={{
 												gridTemplateColumns: boardColumns,
 											}}>
-											<LeftZoneHeader snapshotKind={data.snapshotKind} />
+											{data.zoneConnections ? <div /> : <LeftZoneHeader snapshotKind={data.snapshotKind} />}
 											<div />
 											<PathHeader side="dirty" />
 											<span className="pb-1 text-center text-base font-semibold text-zinc-900 dark:text-zinc-100 select-none">
@@ -1316,7 +1324,7 @@ export function CableMapView({
 											</span>
 											<PathHeader side="clean" />
 											<div />
-											<RightZoneHeader snapshotKind={data.snapshotKind} />
+											{data.zoneConnections ? <div /> : <RightZoneHeader snapshotKind={data.snapshotKind} />}
 										</div>
 									</div>
 
