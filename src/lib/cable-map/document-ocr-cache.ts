@@ -10,7 +10,7 @@ const databaseName = "spider-viewer-task-document-ocr";
 const storeName = "results";
 const slot = "latest";
 // Bump whenever OCR preprocessing, recognition, or row extraction changes.
-const ocrAlgorithmVersion = 4;
+const ocrAlgorithmVersion = 5;
 
 type CacheEntry = { key: string; pages: DocumentPageResult[] };
 

@@ -314,9 +314,14 @@ async function recognizePage(
 				}
 			}
 			const table = readCompletionTable(pixels, result.lines, page);
-			const tableUsesIdentifiers = table?.some((row) => row.cableLabel || row.cableNumber);
-			const tableHasMarks = table?.some((row) => row.completed || row.markIssue);
-			const reliableTable = table && (tableUsesIdentifiers || tableHasMarks || rows.length === 0);
+			const rawLabels = new Set(rows.map((row) => enToRuVisual(row.cableLabel)));
+			const tableLabels = new Set(
+				table?.filter((row) => !row.identityAmbiguous).map((row) => enToRuVisual(row.cableLabel))
+			);
+			// A faded or broken grid can merge adjacent cable rows. Keep the text
+			// reading if the inferred grid drops at least half the visible labels.
+			const retainedLabels = [...rawLabels].filter((label) => tableLabels.has(label)).length;
+			const reliableTable = table && (rawLabels.size === 0 || retainedLabels * 2 > rawLabels.size);
 			if (reliableTable) rows = table;
 			else {
 				rows.forEach((row, i) => {
@@ -325,7 +330,7 @@ async function recognizePage(
 					row.cableNumber = "";
 					row.sourceRow = i + 1;
 				});
-				const unmatched = applyMarginPluses(rows, rowLines, findMarginPluses(pixels));
+				const unmatched = applyMarginPluses(rows, rowLines, findMarginPluses(pixels, result.lines));
 				if (unmatched)
 					rows.push(
 						documentCableRowSchema.parse({
@@ -349,7 +354,9 @@ async function recognizePage(
 					error: null,
 					rowBounds: getRowBounds(rows, rowLines, canvas),
 					engine,
-					layoutWarning: reliableTable ? undefined : "Первый столбец не определён. Сверьте отметки вручную.",
+					layoutWarning: reliableTable
+						? undefined
+						: "Сетка таблицы не определена надёжно. Проверьте строки и отметки.",
 				};
 			}
 			// A table with several complete cable markings establishes readable orientation.

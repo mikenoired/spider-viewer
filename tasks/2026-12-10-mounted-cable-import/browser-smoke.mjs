@@ -30,7 +30,7 @@ try {
 	await page.goto(new URL("/ocr-test", base).href);
 	const labels = ["1HX98K176", "1HV44K190", "1LA34K782", "1BB58K321", "1MR26K523", "1UA57K631"];
 	const marked = [0, 2, 5];
-	const { png, jpeg, legacy } = await page.evaluate(
+	const { png, jpeg, legacy, damagedGrid } = await page.evaluate(
 		({ labels, marked }) => {
 			const canvas = document.createElement("canvas");
 			canvas.width = 1240;
@@ -85,7 +85,10 @@ try {
 				drawing.fillRect(20, y - 1, 28, 3);
 				drawing.fillRect(33, y - 13, 3, 27);
 			}
-			return { png, jpeg, legacy: canvas.toDataURL() };
+			const legacy = canvas.toDataURL();
+			drawing.fillStyle = "white";
+			for (const i of [2, 4, 6]) drawing.fillRect(65, 134 + i * 96, 1100, 3);
+			return { png, jpeg, legacy, damagedGrid: canvas.toDataURL() };
 		},
 		{ labels, marked }
 	);
@@ -140,6 +143,7 @@ try {
 	checkRows(scan, "paddle");
 	assert.match(scan.rows[1].markIssue, /Плюс|плюс/u);
 	checkRows((await recognize("legacy.png", legacy)).pages[0], "paddle");
+	checkRows((await recognize("damaged-grid.png", damagedGrid)).pages[0], "paddle");
 	checkRows((await recognize("photo.jpg", jpeg)).pages[0], "paddle");
 	const mixed = await recognize("mixed.pdf", pdfUrl);
 	assert.equal(mixed.pages.length, 2);

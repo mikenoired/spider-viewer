@@ -13,12 +13,46 @@ function dark(pixels: PagePixels, x: number, y: number) {
 	return pixels.data[index]! + pixels.data[index + 1]! + pixels.data[index + 2]! < 345;
 }
 
-export function findMarginPluses(pixels: PagePixels): Mark[] {
-	const band = Math.ceil(pixels.width * 0.06);
-	return [
-		...findColumnPluses(pixels, 0, band, true),
-		...findColumnPluses(pixels, pixels.width - band, pixels.width, true),
-	];
+export function findMarginPluses(pixels: PagePixels, lines: RecognizedTextLine[] = []): Mark[] {
+	const { width } = pixels;
+	const narrow = Math.ceil(width * 0.06);
+	const wide = Math.ceil(width * 0.1);
+	const textBoxes = lines
+		.filter((line) => !/^[+＋]$/u.test(line.text.trim()))
+		.flatMap((line) => (line.boundingBox ? [line.boundingBox] : []));
+
+	function readMargin(left: boolean) {
+		const baseline = findColumnPluses(pixels, left ? 0 : width - narrow, left ? narrow : width, true);
+		if (!textBoxes.length) return baseline;
+		const candidates = findColumnPluses(pixels, left ? 0 : width - wide, left ? wide : width, true);
+		const extra = candidates.flatMap((mark) => {
+			if (
+				baseline.some(
+					(existing) =>
+						Math.abs(existing.center - mark.center) < mark.height / 2 &&
+						Math.abs(existing.x - mark.x) < mark.width / 2 &&
+						(!existing.uncertain || mark.uncertain)
+				)
+			)
+				return [];
+			const nearbyText = textBoxes.filter(
+				(box) => Math.abs(box.top + box.height / 2 - mark.center) <= (box.height + mark.height / 2) / 2
+			);
+			if (!nearbyText.length) return [];
+
+			const gap = Math.min(
+				...nearbyText.map((box) => (left ? box.left - mark.x : mark.x - box.left - box.width))
+			);
+			if (gap > 0) return [mark];
+			// Handwriting and the last printed cell may share an OCR box.
+			// Show the mark for review if it is close to the outside of that box.
+			if (gap >= -mark.width) return [{ ...mark, uncertain: true }];
+			return [];
+		});
+		return [...baseline, ...extra];
+	}
+
+	return [...readMargin(true), ...readMargin(false)];
 }
 
 function findColumnPluses(
@@ -26,11 +60,11 @@ function findColumnPluses(
 	offset: number,
 	rightEdge: number,
 	includeUncertain = false
-): Mark[] {
+): (Mark & { x: number; width: number })[] {
 	const { width, height, data } = pixels;
 	const band = rightEdge - offset;
 	if (band < 8) return [];
-	const marks: Mark[] = [];
+	const marks: (Mark & { x: number; width: number })[] = [];
 	const ink = new Uint8Array(band * height);
 	for (let y = 0; y < height; y++)
 		for (let x = 0; x < band; x++) {
@@ -86,9 +120,10 @@ function findColumnPluses(
 			cy = ys.indexOf(Math.max(...ys));
 		const centered = cx / w > 0.18 && cx / w < 0.82 && cy / h > 0.18 && cy / h < 0.82;
 		const coverage = Math.min(xs[cx]! / h, ys[cy]! / w);
-		if (centered && coverage >= 0.55) marks.push({ center: (top + bottom) / 2, height: h });
+		const mark = { x: offset + (left + right) / 2, width: w, center: (top + bottom) / 2, height: h };
+		if (centered && coverage >= 0.55) marks.push(mark);
 		else if (includeUncertain && centered && coverage >= 0.44) {
-			marks.push({ center: (top + bottom) / 2, height: h, uncertain: true });
+			marks.push({ ...mark, uncertain: true });
 		}
 	}
 	return marks;

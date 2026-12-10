@@ -19,20 +19,30 @@ it("finds a margin cross, ignores interior crosses and solid boxes, and binds on
 			}
 	}
 	plus(25, 100);
+	plus(920, 160);
+	plus(924, 220);
+	plus(910, 280);
 	plus(500, 200);
 	for (let x = 15; x < 35; x++) for (let y = 300; y < 320; y++) pixel(x, y);
-	const marks = findMarginPluses({ width, height, data });
-	expect(marks).toEqual([{ center: 100, height: 21 }]);
-	const rows = ["1HX98K176", "1HX98K177"].map((cableLabel) =>
+	const rows = ["1HX98K176", "1HX98K177", "1HX98K178", "1HX98K179"].map((cableLabel) =>
 		documentCableRowSchema.parse({ page: 1, cableLabel })
 	);
-	const lines = rows.map((row, i) => ({
-		text: row.cableLabel,
-		confidence: 90,
-		boundingBox: { left: 100, top: 90 + i * 60, width: 150, height: 20 },
-	}));
+	const lines = rows.flatMap((row, i) => [
+		{
+			text: row.cableLabel,
+			confidence: 90,
+			boundingBox: { left: 100, top: 90 + i * 60, width: 150, height: 20 },
+		},
+		{
+			text: "0326092672",
+			confidence: 90,
+			boundingBox: { left: 810, top: 90 + i * 60, width: [75, 88, 120, 145][i]!, height: 20 },
+		},
+	]);
+	const marks = findMarginPluses({ width, height, data }, lines);
 	applyMarginPluses(rows, lines, marks);
-	expect(rows.map((row) => row.completed)).toEqual([true, false]);
+	expect(rows.map((row) => row.completed)).toEqual([true, true, false, false]);
+	expect(rows.map((row) => Boolean(row.markIssue))).toEqual([false, false, true, false]);
 });
 it("does not guess completion when two cable rows share the same vertical anchor", () => {
 	const rows = ["1HX98K176", "1HX98K177"].map((cableLabel) =>
