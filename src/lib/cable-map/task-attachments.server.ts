@@ -9,10 +9,12 @@ import { cableListItems, cables, priorityRoomLists, taskEvents, uploadedFiles } 
 import { archiveUpload } from "@/lib/uploads.server";
 
 import { getStorageClient } from "../../../scripts/storage";
+import type { PriorityListKanbanStatus } from "./shared";
 import {
 	assertTaskDocumentStage,
 	documentCableRowsSchema,
 	type DocumentRowError,
+	getTaskDocumentImportStages,
 	validateTaskDocument,
 } from "./task-documents";
 
@@ -78,7 +80,23 @@ export async function linkTaskDocument(tx: Transaction, listId: string, document
 	return linked.id;
 }
 
-export async function addTaskAttachment(data: FormData, session: AuthSession) {
+type SourceImport = { checksum: string; stage: PriorityListKanbanStatus };
+
+function assertAttachmentTarget(
+	session: AuthSession,
+	list: { status: PriorityListKanbanStatus; sourceChecksum: string | null },
+	sourceImport?: SourceImport
+) {
+	if (!sourceImport) return assertTaskDocumentStage(session, list.status);
+	if (list.sourceChecksum !== sourceImport.checksum || list.status !== sourceImport.stage) {
+		throw new Error("Карточка исходного файла уже перемещена в другой столбец Kanban.");
+	}
+	if (!getTaskDocumentImportStages(session).includes(list.status)) {
+		throw new Error("У вашей роли нет права добавить список в выбранный этап.");
+	}
+}
+
+export async function addTaskAttachment(data: FormData, session: AuthSession, sourceImport?: SourceImport) {
 	const listId = z.uuid().parse(data.get("listId")).toLowerCase();
 	const file = data.get("file");
 	if (!(file instanceof File)) throw new Error("Выберите PDF или изображение.");
@@ -91,20 +109,20 @@ export async function addTaskAttachment(data: FormData, session: AuthSession) {
 	const rows = decoded === null ? null : documentCableRowsSchema.parse(decoded);
 	const db = getDb();
 	const [list] = await db
-		.select({ status: priorityRoomLists.status })
+		.select({ status: priorityRoomLists.status, sourceChecksum: priorityRoomLists.sourceChecksum })
 		.from(priorityRoomLists)
 		.where(eq(priorityRoomLists.id, listId));
 	if (!list) throw new Error("Карточка Kanban не найдена.");
-	assertTaskDocumentStage(session, list.status);
+	assertAttachmentTarget(session, list, sourceImport);
 	const document = await archiveTaskDocument(file, session);
 	return db.transaction(async (tx) => {
 		const [current] = await tx
-			.select({ status: priorityRoomLists.status })
+			.select({ status: priorityRoomLists.status, sourceChecksum: priorityRoomLists.sourceChecksum })
 			.from(priorityRoomLists)
 			.where(eq(priorityRoomLists.id, listId))
 			.for("update");
 		if (!current) throw new Error("Карточка Kanban не найдена.");
-		assertTaskDocumentStage(session, current.status);
+		assertAttachmentTarget(session, current, sourceImport);
 		const [existing] = await tx
 			.select({ id: uploadedFiles.id })
 			.from(uploadedFiles)

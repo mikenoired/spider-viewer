@@ -156,7 +156,7 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		expect(analysis.allowedStages).toEqual(["in_progress"]);
 		expect(analysis.matchedCount).toBe(1);
 		form.set("stage", "formed");
-		await expect(importCableTaskListFromFormData(form, mounting)).rejects.toThrow("свой столбец");
+		await expect(importCableTaskListFromFormData(form, mounting)).rejects.toThrow("выбранный этап");
 		form.set("stage", "in_progress");
 		const result = await importCableTaskListFromFormData(form, mounting);
 		expect(await getTaskAttachments(result.id)).toHaveLength(1);
@@ -169,6 +169,64 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		);
 		expect((await db.select().from(schema.cableListItems))[0]?.importedProgress).toBeNull();
 		expect((await importCableTaskListFromFormData(form, mounting)).id).toBe(result.id);
+	});
+	it("analyzes scans for several allowed columns and keeps repeated imports in their selected column", async () => {
+		const [cable] = await db
+			.insert(schema.cables)
+			.values({
+				externalKey: "multi-column-cable",
+				cableLabel: "1HX98K176",
+				fromRoom: "A101",
+				toRoom: "A102",
+				progress: 30,
+			})
+			.returning();
+		const tai = { ...master, role: "user" as const };
+		const form = data();
+		form.set("reviewedRows", JSON.stringify([{ page: 1, cableLabel: "1HX98K176", completed: false }]));
+		expect((await analyzeCableTaskListFromFormData(form, master)).allowedStages).toEqual([
+			"formed",
+			"in_progress",
+			"curator_review",
+			"adjustment",
+			"done",
+		]);
+		expect((await analyzeCableTaskListFromFormData(form, tai)).allowedStages).toEqual([
+			"formed",
+			"curator_review",
+		]);
+		form.set("stage", "adjustment");
+		await expect(importCableTaskListFromFormData(form, tai)).rejects.toThrow("выбранный");
+		expect(archive).not.toHaveBeenCalled();
+
+		form.set("stage", "formed");
+		const formed = await importCableTaskListFromFormData(form, tai);
+		form.set("stage", "curator_review");
+		const review = await importCableTaskListFromFormData(form, tai);
+		expect(review.id).not.toBe(formed.id);
+		form.set("reviewedRows", JSON.stringify([{ page: 1, cableLabel: "1HX98K176", completed: true }]));
+		const repeated = await importCableTaskListFromFormData(form, tai);
+		expect(repeated).toMatchObject({ id: review.id, reused: true });
+		expect(await getTaskAttachments(review.id)).toHaveLength(1);
+		const [reviewItem] = await db
+			.select()
+			.from(schema.cableListItems)
+			.where(eq(schema.cableListItems.listId, review.id));
+		expect(reviewItem?.isCompleted).toBe(true);
+		const [row] = await db
+			.select()
+			.from(schema.priorityRoomLists)
+			.where(eq(schema.priorityRoomLists.id, review.id));
+		expect(row?.status).toBe("curator_review");
+		expect((await db.select().from(schema.cables).where(eq(schema.cables.id, cable!.id)))[0]?.progress).toBe(
+			30
+		);
+
+		await db
+			.update(schema.priorityRoomLists)
+			.set({ status: "done" })
+			.where(eq(schema.priorityRoomLists.id, review.id));
+		await expect(importCableTaskListFromFormData(form, master)).rejects.toThrow("перемещена");
 	});
 	it("records mounting separately from canonical progress and applies 100% after acceptance", async () => {
 		const inserted = await db

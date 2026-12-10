@@ -35,13 +35,14 @@ beforeEach(() => {
 	rereadSpy = spyOn(documentOcr, "rereadDocumentRow").mockImplementation(reread);
 });
 const analyzeCableTaskList = mock();
+const uploadCableTaskList = mock();
 const attach = mock(async (_request: { data: FormData }) => ({ id: "event-id", reused: false }));
 mock.module("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: mock() }) }));
 mock.module("@/lib/cable-map/functions", () => ({
 	analyzeCableTaskList,
 	attachKanbanFile: attach,
 	downloadKanbanFile: mock(),
-	uploadCableTaskList: mock(),
+	uploadCableTaskList,
 	seedKanbanDemo: mock(),
 }));
 
@@ -401,4 +402,42 @@ it("restores a closed attachment draft only for its card and clears it on accoun
 	expect(screen.getByLabelText("Маркировка / KKS, строка 1")).toBeTruthy();
 	act(() => clearDocumentOcrJobs("user-id"));
 	expect(screen.queryByText("Документ: attachment.pdf")).toBeNull();
+});
+
+it("sends the column selected after scan analysis when importing the list", async () => {
+	analyzeCableTaskList.mockResolvedValueOnce({
+		fileName: "task.pdf",
+		totalCount: 1,
+		matchedCount: 1,
+		missing: [],
+		ambiguous: [],
+		documentReview: [],
+		baseCount: 10,
+		allowedStages: ["formed", "curator_review"],
+		warnings: [],
+		skippedSheets: [],
+	});
+	uploadCableTaskList.mockResolvedValueOnce({
+		id: "curator-list",
+		reused: false,
+		matchedCount: 1,
+		missingCount: 0,
+		ambiguousCount: 0,
+	});
+	render(
+		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
+	);
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["%PDF-1.7"], "task.pdf")] },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+	await screen.findByLabelText("Маркировка / KKS, строка 1");
+	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
+	fireEvent.click(screen.getByRole("button", { name: "Анализировать файл" }));
+	const select = await screen.findByLabelText("Куда добавить загруженный список");
+	fireEvent.change(select, { target: { value: "curator_review" } });
+	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Подтвердить импорт" })));
+	const request = uploadCableTaskList.mock.calls[0]?.[0] as { data: FormData };
+	expect(request.data.get("stage")).toBe("curator_review");
+	window.location.hash = "";
 });

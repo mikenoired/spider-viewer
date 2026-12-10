@@ -42,10 +42,10 @@ import {
 	linkTaskDocument,
 } from "./task-attachments.server";
 import {
-	assertTaskDocumentStage,
 	documentCableRowsSchema,
 	type DocumentRowError,
-	getTaskDocumentStage,
+	getAllowedImportStages,
+	getTaskDocumentImportStages,
 	isTaskDocument,
 	validateTaskDocument,
 } from "./task-documents";
@@ -550,29 +550,21 @@ export function createImportableTaskMatches(matched: Array<{ parsed: ParsedTaskC
 	};
 }
 
-export function getAllowedImportStages(session: AuthSession): PriorityListKanbanStatus[] {
-	if (session.role === "super-admin")
-		return ["formed", "in_progress", "curator_review", "adjustment", "done"];
-	if (session.department === "tai") return ["formed", "curator_review"];
-	if (session.department === "commissioning") return ["adjustment"];
-	return [];
-}
-
 function getTaskUploadStages(
 	session: AuthSession,
 	scan: boolean,
 	parsed: ParsedTaskCable[]
 ): PriorityListKanbanStatus[] {
-	if (scan) return [getTaskDocumentStage(session)!];
-	if (session.department === "skm" && parsed.some((row) => row.mounted !== undefined)) return ["in_progress"];
-	return getAllowedImportStages(session);
+	return scan || parsed.some((row) => row.mounted !== undefined)
+		? getTaskDocumentImportStages(session)
+		: getAllowedImportStages(session);
 }
 
 async function readTaskListUpload(formData: FormData, session: AuthSession) {
 	const file = formData.get("file");
 	if (file instanceof File && isTaskDocument(file)) {
-		const stage = getTaskDocumentStage(session);
-		if (!stage) throw new Error("Для вашего подразделения загрузка PDF/сканов не разрешена.");
+		if (!getTaskDocumentImportStages(session).length)
+			throw new Error("Для вашего подразделения загрузка PDF/сканов не разрешена.");
 		const { fileType } = await validateTaskDocument(file);
 		const input = formData.get("reviewedRows");
 		if (typeof input !== "string" || input.length > 4_000_000)
@@ -687,8 +679,7 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 	if (!["high", "normal", "low"].includes(priority)) throw new Error("Неизвестный приоритет списка.");
 	if (title.length > 240) throw new Error("Название списка не должно быть длиннее 240 символов.");
 
-	if (scan) assertTaskDocumentStage(session, stage);
-	if (!scan && !getTaskUploadStages(session, scan, parsed).includes(stage)) {
+	if (!getTaskUploadStages(session, scan, parsed).includes(stage)) {
 		throw new Error("У вашей роли нет права добавить список в выбранный этап.");
 	}
 
@@ -705,17 +696,16 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 		.digest("hex");
 	const db = getDb();
 	const [existing] = await db
-		.select({ id: priorityRoomLists.id, status: priorityRoomLists.status })
+		.select({ id: priorityRoomLists.id })
 		.from(priorityRoomLists)
 		.where(eq(priorityRoomLists.sourceChecksum, checksum))
 		.limit(1);
 
-	if (scan && existing) assertTaskDocumentStage(session, existing.status);
 	if (!scan) await archiveUpload(file, session.id, "kanban-list");
 	if (existing) {
 		if (scan) {
 			formData.set("listId", existing.id);
-			await addTaskAttachment(formData, session);
+			await addTaskAttachment(formData, session, { checksum, stage });
 		}
 		return {
 			id: existing.id,
@@ -734,11 +724,10 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 		if (scan) {
 			await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${checksum}))`);
 			const [same] = await tx
-				.select({ id: priorityRoomLists.id, status: priorityRoomLists.status })
+				.select({ id: priorityRoomLists.id })
 				.from(priorityRoomLists)
 				.where(eq(priorityRoomLists.sourceChecksum, checksum));
 			if (same) {
-				assertTaskDocumentStage(session, same.status);
 				reused = true;
 				return [same];
 			}
@@ -832,7 +821,7 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 
 	if (scan && reused) {
 		formData.set("listId", list.id);
-		await addTaskAttachment(formData, session);
+		await addTaskAttachment(formData, session, { checksum, stage });
 	}
 	await addDepartmentNotifications(
 		recipientDepartment,

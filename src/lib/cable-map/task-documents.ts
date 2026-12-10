@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { AuthSession } from "@/lib/auth/shared";
 
-import type { PriorityListKanbanStatus } from "./shared";
+import { type PriorityListKanbanStatus, priorityListKanbanStatuses } from "./shared";
 
 export const taskDocumentAccept = ".pdf,.png,.jpg,.jpeg";
 export const taskDocumentMaxBytes = 25 * 1024 * 1024;
@@ -14,6 +14,20 @@ export function getTaskDocumentStage(
 	if (session.department === "skm") return "in_progress";
 	if (session.department === "commissioning") return "adjustment";
 	return null;
+}
+
+type ImportSession = Pick<AuthSession, "role" | "department">;
+
+export function getAllowedImportStages(session: ImportSession): PriorityListKanbanStatus[] {
+	if (session.role === "super-admin") return [...priorityListKanbanStatuses];
+	if (session.department === "tai") return ["formed", "curator_review"];
+	if (session.department === "commissioning") return ["adjustment"];
+	return [];
+}
+
+export function getTaskDocumentImportStages(session: ImportSession): PriorityListKanbanStatus[] {
+	if (session.role !== "super-admin" && session.department === "skm") return ["in_progress"];
+	return getAllowedImportStages(session);
 }
 
 export function assertTaskDocumentStage(session: Pick<AuthSession, "department">, stage: string) {

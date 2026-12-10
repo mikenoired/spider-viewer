@@ -6,9 +6,9 @@ import type { AuthSession } from "@/lib/auth/shared";
 import { splitKanbanTaskSchema } from "@/lib/cable-map/shared";
 
 import { getCableExternalKey } from "./import.server";
+import { getAllowedImportStages } from "./task-documents";
 import {
 	createImportableTaskMatches,
-	getAllowedImportStages,
 	matchParsedTaskCables,
 	parseTaskCableRows,
 	parseTaskCableWorkbook,

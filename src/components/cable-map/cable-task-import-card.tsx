@@ -19,7 +19,12 @@ import { departmentLabels } from "@/lib/auth/shared";
 import { useDocumentOcrJob } from "@/lib/cable-map/document-ocr-job";
 import { analyzeCableTaskList, seedKanbanDemo, uploadCableTaskList } from "@/lib/cable-map/functions";
 import type { PriorityListKanbanStatus, TaskPriority } from "@/lib/cable-map/shared";
-import { type DocumentCableRow, getTaskDocumentStage, isTaskDocument } from "@/lib/cable-map/task-documents";
+import {
+	type DocumentCableRow,
+	getTaskDocumentImportStages,
+	getTaskDocumentStage,
+	isTaskDocument,
+} from "@/lib/cable-map/task-documents";
 
 import { DocumentRecognition } from "./document-recognition";
 import type { DocumentReviewItem } from "./document-row-review";
@@ -29,7 +34,7 @@ const stageLabels: Record<PriorityListKanbanStatus, string> = {
 	in_progress: "В монтаже",
 	curator_review: "На проверку куратору",
 	adjustment: "Список в наладке",
-	done: "Работы отписаны",
+	done: "Список выполнен",
 };
 
 type Analysis = Awaited<ReturnType<typeof analyzeCableTaskList>>;
@@ -49,6 +54,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const recognizingDocument = Boolean(ocr.job?.running || rereadingDocument);
 	const [reviewedRows, setReviewedRows] = useState<DocumentCableRow[] | null>(null);
 	const scan = Boolean(file && isTaskDocument(file));
+	const canImportScan = getTaskDocumentImportStages(session).length > 0;
 	const [analysis, setAnalysis] = useState<Analysis | null>(null);
 	const [documentReview, setDocumentReview] = useState<DocumentReviewItem[]>([]);
 	const [stage, setStage] = useState<PriorityListKanbanStatus>("formed");
@@ -84,7 +90,12 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 					return row ? [{ row, suggestedLabel }] : [];
 				})
 			);
-			setStage(result.allowedStages[0] ?? "formed");
+			const defaultStage = scan ? getTaskDocumentStage(session) : null;
+			setStage(
+				defaultStage && result.allowedStages.includes(defaultStage)
+					? defaultStage
+					: (result.allowedStages[0] ?? "formed")
+			);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось проанализировать список.");
 		} finally {
@@ -259,7 +270,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 						}}
 					/>
 				) : null}
-				{scan && !getTaskDocumentStage(session) ? (
+				{scan && !canImportScan ? (
 					<p className="text-sm text-amber-700">Загрузка PDF/сканов для вашего подразделения недоступна.</p>
 				) : null}
 
@@ -376,7 +387,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							analyzing ||
 							importing ||
 							recognizingDocument ||
-							(scan && (!reviewedRows || !getTaskDocumentStage(session)))
+							(scan && (!reviewedRows || !canImportScan))
 						}>
 						{analyzing ? <LoaderCircleIcon className="animate-spin" /> : <FileSearchIcon />}
 						Анализировать файл
