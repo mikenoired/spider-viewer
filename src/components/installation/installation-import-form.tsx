@@ -19,20 +19,23 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 	const [importingBase, setImportingBase] = useState(false);
 	const [importingProgress, setImportingProgress] = useState(false);
 
-	async function handleUpload(file: File, baseFile: File | null) {
+	async function handleUpload(file: File, baseFile: File | null, progressFiles: File[]) {
 		setImporting(true);
 
 		try {
 			const formData = new FormData();
 			formData.set("file", file);
 			if (baseFile) formData.set("baseFile", baseFile);
+			for (const progressFile of progressFiles) formData.append("progressFiles", progressFile);
 
 			const result = await uploadInstallationWorkbook({ data: formData });
 
 			await router.invalidate();
 			toast.success(`Монтаж импортирован: ${result.kksCount} KKS, ${result.groupCount} групп.`);
+			return true;
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось импортировать монтаж.");
+			return false;
 		} finally {
 			setImporting(false);
 		}
@@ -54,8 +57,10 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 			toast.success(
 				`Выполненные работы загружены: найдено ${result.matchedCableCount}, обновлено ${result.changedCableCount}.`
 			);
+			return true;
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось загрузить выполненные работы.");
+			return false;
 		} finally {
 			setImportingProgress(false);
 		}
@@ -74,8 +79,10 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 			toast.success(
 				`База контроля загружена: найдено ${result.matchedCableCount}, готово ${result.baseDoneCount}, обновлено ${result.changedCableCount}.`
 			);
+			return true;
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось загрузить базу контроля кабелей.");
+			return false;
 		} finally {
 			setImportingBase(false);
 		}

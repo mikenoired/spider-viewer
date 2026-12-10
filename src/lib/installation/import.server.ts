@@ -10,6 +10,7 @@ import { installationKksGroups, installationKksItems, installationSnapshots } fr
 import { archiveUpload } from "@/lib/uploads.server";
 import { enToRuVisual } from "@/lib/utils";
 
+import { matchesInstallationProgress, readInstallationProgressFiles } from "./progress-import.server";
 import type { InstallationKksItemType } from "./shared";
 
 type ParsedInstallationRow = {
@@ -442,7 +443,10 @@ function parseInstallationRows(
 	const firstHeaderRow = firstSheetRows[0]?.map(normalizeHeader) ?? [];
 
 	if (hasLegacyHeaders(firstHeaderRow)) {
-		return parseLegacyRows(fileName, workbook);
+		return parseLegacyRows(fileName, workbook).map((row) => {
+			const base = statusByKks.get(normalizeKksKey(row.kksName));
+			return base ? { ...row, matchedInCableBase: true, isDone: row.isDone || base.isDone } : row;
+		});
 	}
 
 	return parsePriorityRows(fileName, workbook, statusByKks);
@@ -524,11 +528,18 @@ function createUpdatedBaseSummary(
 	};
 }
 
-function createInstallationChecksum(primaryUpload: WorkbookUpload, baseUpload: WorkbookUpload | null) {
-	return createHash("sha256")
+function createInstallationChecksum(
+	primaryUpload: WorkbookUpload,
+	baseUpload: WorkbookUpload | null,
+	completedCableTokens: ReadonlySet<string>
+) {
+	const hash = createHash("sha256")
 		.update(primaryUpload.buffer)
-		.update(baseUpload?.buffer ?? "")
-		.digest("hex");
+		.update(baseUpload?.buffer ?? "");
+	if (completedCableTokens.size > 0) {
+		hash.update("\0installation-progress\0").update(JSON.stringify([...completedCableTokens].sort()));
+	}
+	return hash.digest("hex");
 }
 
 function buildKksRows(
@@ -674,21 +685,32 @@ function createCableBaseApplicationPlan(
 function createImportWriteInput(
 	primaryUpload: WorkbookUpload,
 	baseUpload: WorkbookUpload | null,
+	completedCableTokens: ReadonlySet<string>,
 	session: AuthSession
 ) {
 	const primaryWorkbook = readWorkbook(primaryUpload);
-	const baseWorkbook = baseUpload ? readWorkbook(baseUpload) : null;
-	const statusByKks = buildCableBaseIndex([primaryWorkbook, ...(baseWorkbook ? [baseWorkbook] : [])]);
+	const statusByKks = buildCableBaseIndex([primaryWorkbook]);
+	if (baseUpload) {
+		for (const [kks, entry] of readInstallationCableBase(baseUpload)) {
+			upsertCableBaseEntry(statusByKks, kks, entry.isDone);
+		}
+	}
 	const parsedRows = parseInstallationRows(primaryUpload.file.name, primaryWorkbook, statusByKks);
 	const groups = aggregateInstallationGroups(parsedRows);
+	const summary = createSnapshotSummary(groups);
+	for (const row of parsedRows) {
+		if (row.itemType === "cable" && matchesInstallationProgress(row.kksName, completedCableTokens)) {
+			row.isDone = true;
+		}
+	}
 
 	return {
 		primaryUpload,
 		session,
 		parsedRows,
 		groups,
-		summary: createSnapshotSummary(groups),
-		checksum: createInstallationChecksum(primaryUpload, baseUpload),
+		summary,
+		checksum: createInstallationChecksum(primaryUpload, baseUpload, completedCableTokens),
 		now: new Date(),
 	} satisfies InstallationImportWriteInput;
 }
@@ -696,9 +718,15 @@ function createImportWriteInput(
 export async function importInstallationWorkbookFromFormData(formData: FormData, session: AuthSession) {
 	const primaryUpload = await ensureUploadFile(formData);
 	const baseUpload = await getOptionalUpload(formData, "baseFile");
-	const input = createImportWriteInput(primaryUpload, baseUpload, session);
+	const progressFiles = formData.getAll("progressFiles");
+	if (!progressFiles.every((file) => file instanceof File)) {
+		throw new Error("Выберите файлы выполненных работ.");
+	}
+	const completedCableTokens = await readInstallationProgressFiles(progressFiles);
+	const input = createImportWriteInput(primaryUpload, baseUpload, completedCableTokens, session);
 	await archiveUpload(primaryUpload.file, session.id, "installation");
 	if (baseUpload) await archiveUpload(baseUpload.file, session.id, "installation-base");
+	for (const file of progressFiles) await archiveUpload(file, session.id, "installation-progress");
 	const db = getDb();
 	const snapshot = await db.transaction((tx) => replaceActiveInstallationData(tx, input));
 
@@ -710,14 +738,17 @@ export async function importInstallationWorkbookFromFormData(formData: FormData,
 	};
 }
 
-export async function importInstallationCableBaseFromFormData(formData: FormData, session: AuthSession) {
-	const baseUpload = await ensureUploadFile(formData);
-	const baseWorkbook = readWorkbook(baseUpload);
-	const statusByKks = buildCableBaseIndex([baseWorkbook]);
-
+function readInstallationCableBase(upload: WorkbookUpload) {
+	const statusByKks = buildCableBaseIndex([readWorkbook(upload)]);
 	if (statusByKks.size === 0) {
 		throw new Error("В базе кабелей не найдены колонки «Монтажная марка» и «Проложено».");
 	}
+	return statusByKks;
+}
+
+export async function importInstallationCableBaseFromFormData(formData: FormData, session: AuthSession) {
+	const baseUpload = await ensureUploadFile(formData);
+	const statusByKks = readInstallationCableBase(baseUpload);
 
 	const db = getDb();
 	const snapshot = await getActiveInstallationSnapshotForBase(db);

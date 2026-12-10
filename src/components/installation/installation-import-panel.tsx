@@ -25,53 +25,80 @@ export function InstallationImportPanel({
 	importingBase: boolean;
 	importingProgress: boolean;
 	snapshot: InstallationSnapshotView | null;
-	onBaseUpload: (file: File) => Promise<void>;
-	onUpload: (file: File, baseFile: File | null) => Promise<void>;
-	onProgressUpload: (files: File[]) => Promise<void>;
+	onBaseUpload: (file: File) => Promise<boolean>;
+	onUpload: (file: File, baseFile: File | null, progressFiles: File[]) => Promise<boolean>;
+	onProgressUpload: (files: File[]) => Promise<boolean>;
 }) {
 	const [file, setFile] = useState<File | null>(null);
 	const [baseFile, setBaseFile] = useState<File | null>(null);
 	const [baseOnlyFile, setBaseOnlyFile] = useState<File | null>(null);
 	const [progressFiles, setProgressFiles] = useState<File[]>([]);
+	const busy = importing || importingBase || importingProgress;
+
+	const progressField = (
+		<Field>
+			<FieldLabel htmlFor="installation-progress-files">Файлы выполненных работ</FieldLabel>
+			<Input
+				id="installation-progress-files"
+				type="file"
+				accept=".ods,.xlsx,.xls"
+				multiple
+				disabled={!canEdit || busy}
+				onChange={(event) => setProgressFiles(Array.from(event.target.files ?? []))}
+			/>
+			<FieldDescription>
+				{snapshot
+					? "Поддержаны журналы готовности ИК и ДУ. Найденные кабели отмечаются готовыми в доске."
+					: "Необязательные журналы ИК и ДУ. Отметки применятся при первом импорте карточек монтажа."}
+			</FieldDescription>
+		</Field>
+	);
 
 	async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (!canEdit || busy) return;
+		const form = event.currentTarget;
 
 		if (!file) {
 			toast.error("Выберите файл `.ods`, `.xlsx` или `.xls`.");
 			return;
 		}
 
-		await onUpload(file, baseFile);
+		if (!(await onUpload(file, baseFile, snapshot ? [] : progressFiles))) return;
+		if (!snapshot) setProgressFiles([]);
 		setFile(null);
 		setBaseFile(null);
-		event.currentTarget.reset();
+		form.reset();
 	}
 
 	async function handleBaseSubmit(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (!canEdit || busy) return;
+		const form = event.currentTarget;
 
 		if (!baseOnlyFile) {
 			toast.error("Выберите базу кабелей для контроля.");
 			return;
 		}
 
-		await onBaseUpload(baseOnlyFile);
+		if (!snapshot || !(await onBaseUpload(baseOnlyFile))) return;
 		setBaseOnlyFile(null);
-		event.currentTarget.reset();
+		form.reset();
 	}
 
 	async function handleProgressSubmit(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (!canEdit || busy) return;
+		const form = event.currentTarget;
 
 		if (progressFiles.length === 0) {
 			toast.error("Выберите журналы готовности `.xlsx`.");
 			return;
 		}
 
-		await onProgressUpload(progressFiles);
+		if (!snapshot || !(await onProgressUpload(progressFiles))) return;
 		setProgressFiles([]);
-		event.currentTarget.reset();
+		form.reset();
 	}
 
 	return (
@@ -92,7 +119,7 @@ export function InstallationImportPanel({
 									id="installation-file"
 									type="file"
 									accept=".ods,.xlsx,.xls"
-									disabled={!canEdit || importing}
+									disabled={!canEdit || busy}
 									onChange={(event) => setFile(event.target.files?.[0] ?? null)}
 								/>
 								<FieldDescription>
@@ -106,7 +133,7 @@ export function InstallationImportPanel({
 									id="installation-base-file"
 									type="file"
 									accept=".ods,.xlsx,.xls"
-									disabled={!canEdit || importing}
+									disabled={!canEdit || busy}
 									onChange={(event) => setBaseFile(event.target.files?.[0] ?? null)}
 								/>
 								<FieldDescription>
@@ -114,8 +141,9 @@ export function InstallationImportPanel({
 									«Готово».
 								</FieldDescription>
 							</Field>
+							{snapshot ? null : progressField}
 						</FieldGroup>
-						<Button type="submit" disabled={!canEdit || !file || importing}>
+						<Button type="submit" disabled={!canEdit || !file || busy}>
 							{importing ? (
 								<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
 							) : (
@@ -124,64 +152,50 @@ export function InstallationImportPanel({
 							Импортировать монтаж
 						</Button>
 					</form>
-					<form className="flex flex-col gap-4 border-t pt-4" onSubmit={handleBaseSubmit}>
-						<FieldGroup>
-							<Field>
-								<FieldLabel htmlFor="installation-base-only-file">База кабелей для контроля</FieldLabel>
-								<Input
-									id="installation-base-only-file"
-									type="file"
-									accept=".ods,.xlsx,.xls"
-									disabled={!canEdit || importingBase || !snapshot}
-									onChange={(event) => setBaseOnlyFile(event.target.files?.[0] ?? null)}
-								/>
-								<FieldDescription>
-									Отдельно применяет базу к уже загруженным карточкам монтажа. Кабели с заполненным столбцом
-									«Проложено» будут отмечены как готовые.
-								</FieldDescription>
-							</Field>
-						</FieldGroup>
-						<Button
-							type="submit"
-							variant="secondary"
-							disabled={!canEdit || !snapshot || !baseOnlyFile || importingBase}>
-							{importingBase ? (
-								<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
-							) : (
-								<UploadIcon data-icon="inline-start" />
-							)}
-							Загрузить базу контроля
-						</Button>
-					</form>
-					<form className="flex flex-col gap-4 border-t pt-4" onSubmit={handleProgressSubmit}>
-						<FieldGroup>
-							<Field>
-								<FieldLabel htmlFor="installation-progress-files">Файлы выполненных работ</FieldLabel>
-								<Input
-									id="installation-progress-files"
-									type="file"
-									accept=".ods,.xlsx,.xls"
-									multiple
-									disabled={!canEdit || importingProgress || !snapshot}
-									onChange={(event) => setProgressFiles(Array.from(event.target.files ?? []))}
-								/>
-								<FieldDescription>
-									Поддержаны журналы готовности ИК и ДУ. Найденные кабели отмечаются готовыми в доске.
-								</FieldDescription>
-							</Field>
-						</FieldGroup>
-						<Button
-							type="submit"
-							variant="secondary"
-							disabled={!canEdit || !snapshot || progressFiles.length === 0 || importingProgress}>
-							{importingProgress ? (
-								<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
-							) : (
-								<UploadIcon data-icon="inline-start" />
-							)}
-							Загрузить выполненные работы
-						</Button>
-					</form>
+					{snapshot ? (
+						<>
+							<form className="flex flex-col gap-4 border-t pt-4" onSubmit={handleBaseSubmit}>
+								<FieldGroup>
+									<Field>
+										<FieldLabel htmlFor="installation-base-only-file">База кабелей для контроля</FieldLabel>
+										<Input
+											id="installation-base-only-file"
+											type="file"
+											accept=".ods,.xlsx,.xls"
+											disabled={!canEdit || busy}
+											onChange={(event) => setBaseOnlyFile(event.target.files?.[0] ?? null)}
+										/>
+										<FieldDescription>
+											Отдельно применяет базу к уже загруженным карточкам монтажа. Кабели с заполненным
+											столбцом «Проложено» будут отмечены как готовые.
+										</FieldDescription>
+									</Field>
+								</FieldGroup>
+								<Button type="submit" variant="secondary" disabled={!canEdit || !baseOnlyFile || busy}>
+									{importingBase ? (
+										<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
+									) : (
+										<UploadIcon data-icon="inline-start" />
+									)}
+									Загрузить базу контроля
+								</Button>
+							</form>
+							<form className="flex flex-col gap-4 border-t pt-4" onSubmit={handleProgressSubmit}>
+								<FieldGroup>{progressField}</FieldGroup>
+								<Button
+									type="submit"
+									variant="secondary"
+									disabled={!canEdit || progressFiles.length === 0 || busy}>
+									{importingProgress ? (
+										<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
+									) : (
+										<UploadIcon data-icon="inline-start" />
+									)}
+									Загрузить выполненные работы
+								</Button>
+							</form>
+						</>
+					) : null}
 				</div>
 				<SnapshotSummary snapshot={snapshot} />
 			</CardContent>

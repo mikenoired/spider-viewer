@@ -137,6 +137,23 @@ function parseCompletedCableTokens(fileName: string, buffer: Buffer) {
 	return tokens;
 }
 
+export async function readInstallationProgressFiles(files: File[]) {
+	const completedCableTokens = new Set<string>();
+	for (const file of files) {
+		const formData = new FormData();
+		formData.set("file", file);
+		const upload = await ensureUploadFile(formData);
+		for (const token of parseCompletedCableTokens(upload.file.name, upload.buffer)) {
+			completedCableTokens.add(token);
+		}
+	}
+	return completedCableTokens;
+}
+
+export function matchesInstallationProgress(name: string, completedCableTokens: ReadonlySet<string>) {
+	return completedCableTokens.has(normalizeCableToken(name));
+}
+
 async function getActiveInstallationSnapshot(db: DbClient) {
 	const [snapshot] = await db
 		.select({
@@ -164,7 +181,7 @@ async function getActiveInstallationKksItems(db: DbClient, snapshotId: string) {
 
 function getMatchedItems(items: ActiveInstallationKksItem[], completedCableTokens: Set<string>) {
 	return items.filter(
-		(item) => item.itemType === "cable" && completedCableTokens.has(normalizeCableToken(item.name))
+		(item) => item.itemType === "cable" && matchesInstallationProgress(item.name, completedCableTokens)
 	);
 }
 
@@ -187,16 +204,7 @@ export async function importInstallationProgressFromFormData(formData: FormData,
 		throw new Error("Выберите файлы выполненных работ.");
 	}
 
-	const tokenSets = await Promise.all(
-		uploadFiles.map(async (file) => {
-			const singleFileFormData = new FormData();
-			singleFileFormData.set("file", file);
-			const upload = await ensureUploadFile(singleFileFormData);
-
-			return parseCompletedCableTokens(upload.file.name, upload.buffer);
-		})
-	);
-	const completedCableTokens = new Set(tokenSets.flatMap((tokens) => [...tokens]));
+	const completedCableTokens = await readInstallationProgressFiles(uploadFiles);
 	const db = getDb();
 	const snapshot = await getActiveInstallationSnapshot(db);
 
