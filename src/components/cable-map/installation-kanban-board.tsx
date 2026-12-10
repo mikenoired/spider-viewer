@@ -22,7 +22,11 @@ import {
 	transitionKanbanTask,
 	updateTaskItemCompletion,
 } from "@/lib/cable-map/functions";
-import type { PriorityListKanbanStatus, PriorityRoomListView } from "@/lib/cable-map/shared";
+import {
+	type PriorityListKanbanStatus,
+	type PriorityRoomListView,
+	taskPriorities,
+} from "@/lib/cable-map/shared";
 
 import { TaskAttachments } from "./task-attachments";
 
@@ -67,6 +71,11 @@ const columns: Array<{
 const departments: UserDepartment[] = ["tai", "skm", "commissioning", "curator"];
 type TaskAction = "move" | "accept" | "complete" | "confirm" | "return";
 type ActionItem = { action: TaskAction; label: string; status?: PriorityListKanbanStatus };
+
+function getPriorityRank(priority: PriorityRoomListView["priority"]) {
+	const rank = taskPriorities.indexOf(priority);
+	return rank === -1 ? taskPriorities.indexOf("normal") : rank;
+}
 
 function getDisplayFileName(fileName?: string | null) {
 	return fileName?.replace(/\s*\(демо\)\s*$/iu, "") || "Карточка списка";
@@ -612,7 +621,12 @@ export function InstallationKanbanBoard({
 	const listsByStatus = useMemo(
 		() =>
 			Object.fromEntries(
-				columns.map((column) => [column.status, lists.filter((list) => list.status === column.status)])
+				columns.map((column) => [
+					column.status,
+					lists
+						.filter((list) => list.status === column.status)
+						.sort((a, b) => getPriorityRank(a.priority) - getPriorityRank(b.priority)),
+				])
 			) as Record<PriorityListKanbanStatus, PriorityRoomListView[]>,
 		[lists]
 	);
