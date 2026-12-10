@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, mock } from "bun:test";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const { documentCableRowSchema } = await import("@/lib/cable-map/task-documents");
-mock.module("@/lib/cable-map/document-ocr", () => ({
-	recognizeTaskDocument: async (_file: File, onPage: (page: unknown) => void) =>
+const reread = mock(async () => ({ preview: "data:image/png;base64,AA==", labels: ["1HX98K173"] }));
+const recognizeDocument = mock(
+	async (
+		_file: File,
+		onPage: (page: unknown) => void,
+		onProgress: (message: string, total?: number) => void
+	) => {
+		onProgress("Подготовка страниц PDF", 1);
 		onPage({
 			page: 1,
 			preview: "",
@@ -12,7 +18,12 @@ mock.module("@/lib/cable-map/document-ocr", () => ({
 			text: "1HX98K176 +",
 			rows: [documentCableRowSchema.parse({ page: 1, cableLabel: "1HX98K176", completed: true })],
 			error: null,
-		}),
+		});
+	}
+);
+mock.module("@/lib/cable-map/document-ocr", () => ({
+	recognizeTaskDocument: recognizeDocument,
+	rereadDocumentRow: reread,
 }));
 const analyzeCableTaskList = mock();
 const attach = mock(async (_request: { data: FormData }) => ({ id: "event-id", reused: false }));
@@ -41,6 +52,7 @@ describe("task import warnings", () => {
 			matchedCount: 1,
 			missing: [],
 			ambiguous: [],
+			documentReview: [],
 			baseCount: 10,
 			allowedStages: ["formed"],
 			warnings: [
@@ -70,6 +82,80 @@ describe("task import warnings", () => {
 			false
 		);
 	});
+});
+
+it("keeps the original marking until a reviewed proposal is explicitly selected", async () => {
+	analyzeCableTaskList.mockResolvedValue({
+		fileName: "task.pdf",
+		totalCount: 1,
+		matchedCount: 0,
+		missing: ["1HX98K176"],
+		ambiguous: [],
+		documentReview: [{ rowIndex: 1, suggestedLabel: "1HX98K178" }],
+		baseCount: 10,
+		allowedStages: ["formed"],
+		warnings: [],
+		skippedSheets: [],
+	});
+	render(
+		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
+	);
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["%PDF-1.7"], "task.pdf")] },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+	const label = (await screen.findByLabelText("Маркировка / KKS, строка 1")) as HTMLInputElement;
+	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
+	const analyze = screen.getByRole("button", { name: "Анализировать файл" }) as HTMLButtonElement;
+	fireEvent.click(analyze);
+	const dbHint = (await screen.findByRole("button", { name: "Из базы: 1HX98K178" })) as HTMLButtonElement;
+	expect(dbHint.disabled).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: "Перечитать несовпавшие строки" }));
+	const obtained = await screen.findByRole("button", { name: "Из фрагмента: 1HX98K173" });
+	expect(label.value).toBe("1HX98K176");
+	fireEvent.click(obtained);
+	expect(label.value).toBe("1HX98K173");
+	expect(analyze.disabled).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
+	await act(async () => fireEvent.click(analyze));
+	const lastRequest = analyzeCableTaskList.mock.calls.at(-1)?.[0] as { data: FormData };
+	expect(JSON.parse(String(lastRequest.data.get("reviewedRows")))[0].cableLabel).toBe("1HX98K173");
+});
+
+it("reports completed pages instead of a single OCR pass and keeps the count on cancellation", async () => {
+	const ready = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	recognizeDocument.mockImplementationOnce(async (_file, onPage, onProgress) => {
+		onProgress("Подготовка страниц PDF", 3);
+		onPage({
+			page: 1,
+			preview: "",
+			rotation: 90,
+			text: "",
+			rows: [],
+			error: "Не удалось прочитать страницу",
+		});
+		onProgress("Страница 2, 90°: 80%");
+		ready.resolve();
+		await finish.promise;
+	});
+	render(
+		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
+	);
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["%PDF-1.7"], "progress.pdf")] },
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+		await ready.promise;
+	});
+	const progress = screen.getByRole("progressbar", { name: "Распознавание документа" });
+	expect(progress.getAttribute("aria-valuenow")).toBe("33");
+	expect(progress.getAttribute("aria-valuetext")).toBe("1 из 3 страниц");
+	fireEvent.click(screen.getByRole("button", { name: "Отменить распознавание" }));
+	await act(async () => finish.resolve());
+	expect(await screen.findByText(/Распознавание отменено.*1 из 3 страниц/)).toBeTruthy();
+	expect(screen.queryByRole("progressbar", { name: "Распознавание документа" })).toBeNull();
 });
 
 it("uploads into the current mounting card without calling a list-import action", async () => {
@@ -131,11 +217,16 @@ it("requires completion review and sends corrected flags to the existing card", 
 	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
 	expect(save.disabled).toBe(false);
 	fireEvent.click(completed);
+	fireEvent.click(screen.getByRole("button", { name: "Детали строки 1" }));
+	fireEvent.change(screen.getByLabelText("№ кабеля, строка 1"), { target: { value: "1292" } });
 	expect(save.disabled).toBe(true);
 	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
 	fireEvent.click(save);
 	await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 	const request = attach.mock.calls[0]![0];
-	expect(JSON.parse(request.data.get("reviewedRows") as string)[0].completed).toBe(false);
+	expect(JSON.parse(request.data.get("reviewedRows") as string)[0]).toMatchObject({
+		completed: false,
+		cableNumber: "1292",
+	});
 	expect(request.data.get("listId")).toBe("list-id");
 });

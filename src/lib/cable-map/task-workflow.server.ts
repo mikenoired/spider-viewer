@@ -321,7 +321,11 @@ type TaskBaseCable = Pick<
 	| "toRoom"
 >;
 
-export function matchParsedTaskCables(parsed: ParsedTaskCable[], baseCables: TaskBaseCable[]) {
+export function matchParsedTaskCables(
+	parsed: ParsedTaskCable[],
+	baseCables: TaskBaseCable[],
+	reviewDocument = false
+) {
 	const cablesByKey = new Map<string, TaskBaseCable[]>();
 	const cablesByLabel = new Map<string, TaskBaseCable[]>();
 
@@ -343,6 +347,8 @@ export function matchParsedTaskCables(parsed: ParsedTaskCable[], baseCables: Tas
 	const matched: Array<{ parsed: ParsedTaskCable; cableId: string }> = [];
 	const missing: string[] = [];
 	const ambiguous: string[] = [];
+	const documentReview: Array<{ rowIndex: number; suggestedLabel: string | null }> | undefined =
+		reviewDocument ? [] : undefined;
 	const warnings: Array<{
 		rowIndex: number;
 		sheetName?: string;
@@ -404,17 +410,28 @@ export function matchParsedTaskCables(parsed: ParsedTaskCable[], baseCables: Tas
 					cableNumber: match.cableNumber,
 					differences,
 				});
-		} else if (candidates.length > 1) {
-			ambiguous.push(parsedCable.cableLabel || parsedCable.cableJournal || parsedCable.cableNumber);
 		} else {
-			missing.push(parsedCable.cableLabel || parsedCable.cableJournal || parsedCable.cableNumber);
+			const isAmbiguous = candidates.length > 1;
+			(isAmbiguous ? ambiguous : missing).push(
+				parsedCable.cableLabel || parsedCable.cableJournal || parsedCable.cableNumber
+			);
+			if (documentReview) {
+				let suggestedLabel = null;
+				if (!isAmbiguous && parsedCable.cableLabel.startsWith("1")) {
+					const shortened = parsedCable.cableLabel.slice(1);
+					if (cablesByLabel.get(normalizeCableIdentityPart(shortened))?.length === 1) {
+						suggestedLabel = shortened;
+					}
+				}
+				documentReview.push({ rowIndex: parsedCable.rowIndex, suggestedLabel });
+			}
 		}
 	}
 
-	return { matched, missing, ambiguous, warnings, baseCount: baseCables.length };
+	return { matched, missing, ambiguous, warnings, documentReview, baseCount: baseCables.length };
 }
 
-async function analyzeParsedTaskCables(parsed: ParsedTaskCable[]) {
+async function analyzeParsedTaskCables(parsed: ParsedTaskCable[], reviewDocument = false) {
 	await ensureCanonicalCableBase();
 	const baseCables = await getDb()
 		.select({
@@ -428,7 +445,7 @@ async function analyzeParsedTaskCables(parsed: ParsedTaskCable[]) {
 			toRoom: cables.toRoom,
 		})
 		.from(cables);
-	return matchParsedTaskCables(parsed, baseCables);
+	return matchParsedTaskCables(parsed, baseCables, reviewDocument);
 }
 
 export function createImportableTaskMatches(matched: Array<{ parsed: ParsedTaskCable; cableId: string }>) {
@@ -494,7 +511,7 @@ async function readTaskListUpload(formData: FormData, session: AuthSession) {
 
 export async function analyzeCableTaskListFromFormData(formData: FormData, session: AuthSession) {
 	const { file, parsed, skippedSheets, scan } = await readTaskListUpload(formData, session);
-	const result = await analyzeParsedTaskCables(parsed);
+	const result = await analyzeParsedTaskCables(parsed, scan);
 	const importable = createImportableTaskMatches(result.matched);
 
 	return {
@@ -506,6 +523,7 @@ export async function analyzeCableTaskListFromFormData(formData: FormData, sessi
 			...result.ambiguous,
 			...Array.from({ length: importable.duplicateCount }, () => "Дубль найденного кабеля"),
 		].slice(0, 100),
+		documentReview: result.documentReview ?? [],
 		baseCount: result.baseCount,
 		warnings: result.warnings,
 		skippedSheets,

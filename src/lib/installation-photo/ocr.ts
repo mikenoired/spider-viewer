@@ -70,6 +70,22 @@ type TesseractLine = {
 	text: string;
 	confidence: number;
 	bbox: TesseractBoundingBox;
+	words?: Array<{ text: string; bbox: TesseractBoundingBox }>;
+};
+
+export type RecognizedDocumentLine = RecognizedTextLine & {
+	words: Array<{ text: string; boundingBox: InstallationPhotoBoundingBox }>;
+};
+
+type DocumentCanvasResult = { text: string; lines: RecognizedDocumentLine[] };
+
+export type DocumentOcrWorker = {
+	recognize: (
+		canvas: HTMLCanvasElement,
+		onProgress: OcrProgressCallback,
+		pageSegmentationMode?: string
+	) => Promise<DocumentCanvasResult>;
+	close: () => Promise<unknown>;
 };
 
 type TesseractBoundingBox = {
@@ -93,7 +109,7 @@ export type InstallationPhotoRecognitionResult = {
 	ocrText: string;
 };
 
-// PDF scans and camera jobs share one worker and its mutable segmentation settings.
+// Camera jobs and the full-width document pass share mutable segmentation settings.
 let ocrQueue: Promise<void> = Promise.resolve();
 function queueOcr<T>(operation: () => Promise<T>): Promise<T> {
 	const result = ocrQueue.then(operation);
@@ -112,6 +128,23 @@ export function recognizeDocumentCanvas(
 	return queueOcr(() => recognizeCanvas(canvas, onProgress, pageSegmentationMode));
 }
 
+export async function openDocumentOcrWorker(): Promise<DocumentOcrWorker> {
+	let progress: OcrProgressCallback | null = null;
+	const worker = await createOcrWorker((message) => handleTesseractProgress(message, progress));
+	return {
+		async recognize(canvas, onProgress, pageSegmentationMode = sparseTextPageSegmentationMode) {
+			progress = onProgress;
+			try {
+				await worker.setParameters({ tessedit_pageseg_mode: pageSegmentationMode });
+				return readDocumentCanvasResult(await worker.recognize(canvas, {}, { text: true, blocks: true }));
+			} finally {
+				progress = null;
+			}
+		},
+		close: () => worker.terminate(),
+	};
+}
+
 async function recognizeCanvas(
 	canvas: HTMLCanvasElement,
 	onProgress: OcrProgressCallback,
@@ -122,14 +155,28 @@ async function recognizeCanvas(
 	try {
 		worker = await getOcrWorker();
 		await worker.setParameters({ tessedit_pageseg_mode: pageSegmentationMode });
-		const result = await worker.recognize(canvas, {}, { text: true, blocks: true });
-		return { text: result.data.text, lines: readRecognizedLines(result) };
+		return readDocumentCanvasResult(await worker.recognize(canvas, {}, { text: true, blocks: true }));
 	} finally {
 		await worker
 			?.setParameters({ tessedit_pageseg_mode: sparseTextPageSegmentationMode })
 			.catch(() => undefined);
 		activeProgressCallback = null;
 	}
+}
+
+function readDocumentCanvasResult(result: TesseractRecognizeResult): DocumentCanvasResult {
+	const lines = (result.data.blocks ?? []).flatMap((block) =>
+		(block.paragraphs ?? []).flatMap((paragraph) =>
+			(paragraph.lines ?? []).map((line) => ({
+				...createRecognizedLine(line),
+				words: (line.words ?? []).map((word) => ({
+					text: word.text,
+					boundingBox: createBoundingBox(word.bbox),
+				})),
+			}))
+		)
+	);
+	return { text: result.data.text, lines };
 }
 
 export function recognizeInstallationPhoto(
@@ -169,11 +216,11 @@ async function recognizePhoto(
 	}
 }
 
-function handleTesseractProgress(message: TesseractLoggerMessage) {
-	if (!activeProgressCallback || typeof message.progress !== "number") return;
+function handleTesseractProgress(message: TesseractLoggerMessage, callback = activeProgressCallback) {
+	if (!callback || typeof message.progress !== "number") return;
 
 	const progress = ocrMinimumRuntimeProgress + Math.round(message.progress * ocrRuntimeProgressRange);
-	activeProgressCallback(Math.min(progress, 99));
+	callback(Math.min(progress, 99));
 }
 
 async function getOcrWorker() {
@@ -185,7 +232,7 @@ async function getOcrWorker() {
 	return workerPromise;
 }
 
-async function createOcrWorker() {
+async function createOcrWorker(logger = handleTesseractProgress) {
 	const tesseract = await getTesseractApi();
 	const worker = await tesseract.createWorker(ocrLanguageSet, ocrEngineLstmOnlyMode, {
 		workerPath: "/vision/tesseract/worker.min.js",
@@ -194,7 +241,7 @@ async function createOcrWorker() {
 		cacheMethod: "write",
 		workerBlobURL: false,
 		gzip: true,
-		logger: handleTesseractProgress,
+		logger,
 		errorHandler: () => undefined,
 	});
 

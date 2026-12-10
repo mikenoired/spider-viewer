@@ -21,6 +21,7 @@ import type { PriorityListKanbanStatus, TaskPriority } from "@/lib/cable-map/sha
 import { type DocumentCableRow, getTaskDocumentStage, isTaskDocument } from "@/lib/cable-map/task-documents";
 
 import { DocumentRecognition } from "./document-recognition";
+import type { DocumentReviewItem } from "./document-row-review";
 
 const stageLabels: Record<PriorityListKanbanStatus, string> = {
 	formed: "Задачи заказчика",
@@ -45,6 +46,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const [reviewedRows, setReviewedRows] = useState<DocumentCableRow[] | null>(null);
 	const scan = Boolean(file && isTaskDocument(file));
 	const [analysis, setAnalysis] = useState<Analysis | null>(null);
+	const [documentReview, setDocumentReview] = useState<DocumentReviewItem[]>([]);
 	const [stage, setStage] = useState<PriorityListKanbanStatus>("formed");
 	const [title, setTitle] = useState("");
 	const [priority, setPriority] = useState<TaskPriority>("normal");
@@ -72,6 +74,12 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			if (reviewedRows) formData.set("reviewedRows", JSON.stringify(reviewedRows));
 			const result = await analyzeCableTaskList({ data: formData });
 			setAnalysis(result);
+			setDocumentReview(
+				result.documentReview.flatMap(({ rowIndex, suggestedLabel }) => {
+					const row = reviewedRows?.[rowIndex - 1];
+					return row ? [{ row, suggestedLabel }] : [];
+				})
+			);
 			setStage(result.allowedStages[0] ?? "formed");
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось проанализировать список.");
@@ -106,6 +114,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			);
 			setAnalysis(null);
 			setFile(null);
+			setDocumentReview([]);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось импортировать список.");
 		} finally {
@@ -218,6 +227,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 								setFile(event.target.files?.[0] ?? null);
 								setAnalysis(null);
 								setReviewedRows(null);
+								setDocumentReview([]);
 							}}
 						/>
 						<FieldDescription>
@@ -232,6 +242,9 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 					<DocumentRecognition
 						key={fileRevision}
 						file={file}
+						ownerId={session.id}
+						review={documentReview}
+						onResetReview={() => setDocumentReview([])}
 						disabled={analyzing || importing}
 						onBusyChange={setRecognizingDocument}
 						onRows={(rows) => {
@@ -336,7 +349,11 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 						variant="outline"
 						onClick={() => void analyze()}
 						disabled={
-							!file || analyzing || importing || (scan && (!reviewedRows || !getTaskDocumentStage(session)))
+							!file ||
+							analyzing ||
+							importing ||
+							recognizingDocument ||
+							(scan && (!reviewedRows || !getTaskDocumentStage(session)))
 						}>
 						{analyzing ? <LoaderCircleIcon className="animate-spin" /> : <FileSearchIcon />}
 						Анализировать файл
@@ -345,7 +362,12 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 						<Button
 							type="button"
 							onClick={() => void confirmImport()}
-							disabled={importing || analysis.matchedCount === 0 || analysis.allowedStages.length === 0}>
+							disabled={
+								importing ||
+								recognizingDocument ||
+								analysis.matchedCount === 0 ||
+								analysis.allowedStages.length === 0
+							}>
 							{importing ? <LoaderCircleIcon className="animate-spin" /> : <UploadIcon />}
 							{hasProblemPositions ? "Импортировать найденные" : "Подтвердить импорт"}
 						</Button>

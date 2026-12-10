@@ -1,12 +1,17 @@
 "use client";
 
+import { XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import type { DocumentPageResult } from "@/lib/cable-map/document-ocr";
+import { recognizeCachedTaskDocument } from "@/lib/cable-map/document-ocr-cache";
 import { type DocumentCableRow, documentCableRowSchema } from "@/lib/cable-map/task-documents";
+
+import { type DocumentReviewItem, DocumentRowReview } from "./document-row-review";
 
 const columns = {
 	cableNumber: "№ кабеля",
@@ -20,22 +25,36 @@ const columns = {
 	drum: "Барабан",
 } as const;
 
+const extraColumns = Object.entries(columns).filter(([key]) => key !== "cableLabel") as Array<
+	[keyof typeof columns, string]
+>;
+
 export function DocumentRecognition({
 	file,
+	ownerId,
+	review,
+	onResetReview,
 	onRows,
 	disabled,
 	onBusyChange,
 }: {
 	file: File;
+	ownerId: string;
+	review?: DocumentReviewItem[];
+	onResetReview?: () => void;
 	onRows: (rows: DocumentCableRow[] | null) => void;
 	disabled: boolean;
 	onBusyChange: (busy: boolean) => void;
 }) {
 	const [pages, setPages] = useState<DocumentPageResult[]>([]);
+	const [totalPages, setTotalPages] = useState<number | null>(null);
 	const [rows, setRows] = useState<DocumentCableRow[]>([]);
 	const [message, setMessage] = useState("");
 	const [running, setRunning] = useState(false);
 	const [rotation, setRotation] = useState("auto");
+	const [reviewBusy, setReviewBusy] = useState(false);
+	const [originalPage, setOriginalPage] = useState(1);
+	const [expandedRow, setExpandedRow] = useState<number | null>(null);
 	const controller = useRef<AbortController | null>(null);
 	useEffect(() => () => controller.current?.abort(), []);
 	async function recognize() {
@@ -44,26 +63,36 @@ export function DocumentRecognition({
 		setRunning(true);
 		onBusyChange(true);
 		setPages([]);
+		setTotalPages(null);
+		setMessage("Подготовка документа…");
 		setRows([]);
+		setOriginalPage(1);
+		setExpandedRow(null);
 		onRows(null);
+		onResetReview?.();
 		const collected: DocumentCableRow[] = [];
 		try {
-			const { recognizeTaskDocument } = await import("@/lib/cable-map/document-ocr");
-			await recognizeTaskDocument(
+			const cached = await recognizeCachedTaskDocument(
+				ownerId,
 				file,
 				(page) => {
 					if (abort.signal.aborted) return;
 					setPages((previous) => [...previous, page]);
 					collected.push(...page.rows);
-					setRows([...collected]);
 				},
-				(text) => {
-					if (!abort.signal.aborted) setMessage(text);
+				(text, total) => {
+					if (abort.signal.aborted) return;
+					if (total !== undefined) setTotalPages(total);
+					setMessage(text);
 				},
 				abort.signal,
 				rotation === "auto" ? null : Number(rotation)
 			);
-			setMessage("Распознавание закончено. Проверьте страницы, исправьте и подтвердите строки.");
+			setMessage(
+				cached
+					? "Открыт сохранённый черновик. Проверьте строки перед новым анализом базы."
+					: "Распознавание закончено. Проверьте страницы, исправьте и подтвердите строки."
+			);
 		} catch (error) {
 			setMessage(
 				abort.signal.aborted
@@ -73,6 +102,7 @@ export function DocumentRecognition({
 						: "Ошибка распознавания."
 			);
 		} finally {
+			setRows(collected);
 			setRunning(false);
 			onBusyChange(false);
 		}
@@ -81,171 +111,273 @@ export function DocumentRecognition({
 		setRows((previous) => previous.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
 		onRows(null);
 	}
+	const pageProgress = totalPages === null ? null : Math.floor((pages.length / totalPages) * 100);
+	const locked = reviewBusy || disabled;
+	const original = pages.find((page) => page.page === originalPage);
 	return (
-		<section className="grid gap-3 rounded-lg border p-3">
-			<p className="text-sm">
-				PDF и сканы: сначала распознайте и проверьте маркировки. Цвета и даты игнорируются. Плюс напротив
-				строки означает выполнение кабеля целиком. Проверьте флажки «Выполнен»: после подтверждения они
-				установят готовность 100%.
-			</p>
-			<div className="flex flex-wrap gap-2">
-				<select
-					aria-label="Поворот скана"
-					className="rounded border bg-background px-2"
-					value={rotation}
-					disabled={running || disabled}
-					onChange={(event) => setRotation(event.target.value)}>
-					<option value="auto">Автоповорот</option>
-					{[0, 90, 180, 270].map((angle) => (
-						<option key={angle} value={angle}>
-							{angle}°
-						</option>
-					))}
-				</select>
-				<Button type="button" disabled={running || disabled} onClick={() => void recognize()}>
-					Распознать PDF / скан
-				</Button>
-				{running ? (
-					<Button type="button" variant="outline" onClick={() => controller.current?.abort()}>
-						Отменить после текущей страницы
+		<section className="grid min-w-0 gap-4 border-t pt-4">
+			{!running ? (
+				<div className="flex flex-wrap items-center gap-2">
+					<Button type="button" disabled={locked} onClick={() => void recognize()}>
+						Распознать PDF / скан
 					</Button>
-				) : null}
-			</div>
-			<p role="status" className="text-sm">
-				{message}
-			</p>
-			{pages.map((page) => (
-				<details key={page.page} className="rounded border p-2 text-sm">
-					<summary>
-						Страница {page.page}:{" "}
-						{page.error ? `ошибка — ${page.error}` : `${page.rows.length} найденных строк, ${page.rotation}°`}
-					</summary>
-					{page.preview ? (
-						<img src={page.preview} alt={`Исходная страница ${page.page}`} className="w-full" />
-					) : null}
-					<pre className="max-h-48 overflow-auto whitespace-pre-wrap">{page.text}</pre>
-				</details>
-			))}
-			{pages.some((page) => page.error || page.rows.length === 0) ? (
-				<p className="text-sm text-amber-700">
-					Есть страницы без распознанных строк. Проверьте оригинал, измените поворот или добавьте строки
-					вручную. При подтверждении будут использованы только строки таблицы ниже.
-				</p>
-			) : null}
-			{rows.length > 0 ? (
-				<div className="max-h-96 overflow-auto">
-					<table className="w-full text-xs">
-						<thead>
-							<tr>
-								<th>Стр.</th>
-								{Object.values(columns).map((label) => (
-									<th key={label}>{label}</th>
-								))}
-								<th>Выполнен</th>
-								<th>Источник</th>
-								<th>Исключить</th>
-							</tr>
-						</thead>
-						<tbody>
-							{rows.map((row, index) => (
-								<tr key={index}>
-									<td>
-										<Input
-											aria-label={`Страница строки ${index + 1}`}
-											type="number"
-											min={1}
-											max={50}
-											value={row.page}
-											disabled={running || disabled}
-											onChange={(event) => {
-												setRows((previous) =>
-													previous.map((item, i) =>
-														i === index ? { ...item, page: Number(event.target.value) } : item
-													)
-												);
-												onRows(null);
-											}}
-										/>
-									</td>
-									{(Object.keys(columns) as Array<keyof typeof columns>).map((key) => (
-										<td key={key}>
-											<Input
-												aria-label={`${columns[key]}, строка ${index + 1}`}
-												className="min-w-32"
-												value={row[key]}
-												disabled={running || disabled}
-												onChange={(event) => update(index, key, event.target.value)}
-											/>
-										</td>
-									))}
-									<td>
-										<input
-											type="checkbox"
-											aria-label={`Выполнен, строка ${index + 1}`}
-											checked={row.completed}
-											disabled={running || disabled}
-											onChange={(event) => {
-												const completed = event.target.checked;
-												setRows((previous) =>
-													previous.map((item, i) => (i === index ? { ...item, completed } : item))
-												);
-												onRows(null);
-											}}
-										/>
-									</td>
-									<td className="min-w-64">
-										{row.confidence !== null ? (
-											<span className="block">OCR: {Math.round(row.confidence)}%</span>
-										) : null}
-										{row.sourceText}
-									</td>
-									<td>
-										<Button
-											type="button"
-											variant="ghost"
-											disabled={running || disabled}
-											onClick={() => {
-												setRows((previous) => previous.filter((_, i) => i !== index));
-												onRows(null);
-											}}>
-											×
-										</Button>
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
+					<select
+						aria-label="Поворот скана"
+						className="h-9 rounded-md border bg-background px-2 text-sm"
+						value={rotation}
+						disabled={locked}
+						onChange={(event) => setRotation(event.target.value)}>
+						<option value="auto">Автоповорот</option>
+						{[0, 90, 180, 270].map((angle) => (
+							<option key={angle} value={angle}>
+								{angle}°
+							</option>
+						))}
+					</select>
 				</div>
 			) : null}
-			<div className="flex flex-wrap gap-2">
-				<Button
-					type="button"
-					variant="outline"
+			{running ? (
+				<div className="grid gap-2">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<p role="status" className="text-sm font-medium tabular-nums">
+							{totalPages === null
+								? "Подготовка документа…"
+								: `Страниц обработано: ${pages.length} из ${totalPages} · ${pageProgress}%`}
+						</p>
+						<Button type="button" variant="ghost" size="sm" onClick={() => controller.current?.abort()}>
+							Отменить распознавание
+						</Button>
+					</div>
+					<Progress
+						aria-label="Распознавание документа"
+						value={pageProgress}
+						aria-valuetext={totalPages === null ? undefined : `${pages.length} из ${totalPages} страниц`}
+					/>
+					{totalPages !== null ? <p className="text-xs text-muted-foreground">{message}</p> : null}
+				</div>
+			) : (
+				<>
+					{message && (
+						<p role="status" className="text-sm text-muted-foreground">
+							{message}
+							{totalPages !== null && pages.length < totalPages
+								? ` · ${pages.length} из ${totalPages} страниц`
+								: null}
+						</p>
+					)}
+					{original && (
+						<details className="text-sm">
+							<summary className="w-fit cursor-pointer font-medium">Оригинал · {pages.length} стр.</summary>
+							<div className="mt-2 grid gap-2">
+								<select
+									aria-label="Страница оригинала"
+									className="h-9 w-fit max-w-full rounded-md border bg-background px-2 text-sm"
+									value={originalPage}
+									onChange={(event) => setOriginalPage(Number(event.target.value))}>
+									{pages.map((page) => (
+										<option key={page.page} value={page.page}>
+											Страница {page.page}
+											{page.error || !page.rows.length ? " — проверьте" : ""}
+										</option>
+									))}
+								</select>
+								{original.error ? <p className="text-destructive">{original.error}</p> : null}
+								{original.preview ? (
+									<img
+										loading="lazy"
+										src={original.preview}
+										alt={`Исходная страница ${original.page}`}
+										className="w-full"
+									/>
+								) : null}
+								{original.text ? (
+									<pre className="max-h-48 overflow-auto whitespace-pre-wrap">{original.text}</pre>
+								) : null}
+							</div>
+						</details>
+					)}
+					{pages.some((page) => page.error || page.rows.length === 0) ? (
+						<p className="text-sm text-muted-foreground">
+							На некоторых страницах строки не найдены. Проверьте оригинал и добавьте пропущенные строки.
+						</p>
+					) : null}
+				</>
+			)}
+			{review?.length ? (
+				<DocumentRowReview
+					review={review}
+					pages={pages}
+					rows={rows}
 					disabled={running || disabled}
-					onClick={() => {
-						setRows((previous) => [
-							...previous,
-							{ ...documentCableRowSchema.parse({ page: 1, cableLabel: "new" }), cableLabel: "" },
-						]);
-						onRows(null);
-					}}>
-					Добавить строку вручную
-				</Button>
-				<Button
-					type="button"
-					disabled={running || disabled || rows.length === 0}
-					onClick={() => {
-						try {
-							const checked = rows.map((row) => documentCableRowSchema.parse(row));
-							onRows(checked);
-							toast.success("Строки проверены. Теперь выполните анализ по кабельной базе.");
-						} catch {
-							toast.error("Проверьте маркировки и номера страниц (1–50).");
-						}
-					}}>
-					Строки и выполнение проверены
-				</Button>
-			</div>
+					onBusyChange={(busy) => {
+						setReviewBusy(busy);
+						onBusyChange(busy);
+					}}
+					onApply={(index, label) => update(index, "cableLabel", label)}
+				/>
+			) : null}
+			{!running && rows.length > 0 ? (
+				<div className="grid min-w-0 gap-2">
+					<p className="text-sm text-muted-foreground">
+						Строк: {rows.length}. Отметка «Выполнен» означает готовность 100%.
+					</p>
+					<div className="max-h-96 overflow-auto rounded-md border">
+						<table className="w-full table-fixed text-sm">
+							<thead className="sticky top-0 z-10 bg-muted text-left text-xs text-muted-foreground">
+								<tr>
+									<th scope="col" className="w-10 px-2 py-2">
+										Стр.
+									</th>
+									<th scope="col" className="px-2 py-2">
+										Маркировка
+									</th>
+									<th scope="col" className="w-20 py-2 text-center">
+										Выполнен
+									</th>
+									<th scope="col" className="w-24 px-2 py-2">
+										<span className="sr-only">Действия</span>
+									</th>
+								</tr>
+							</thead>
+							{rows.map((row, index) => (
+								<tbody key={index} className="border-t">
+									<tr>
+										<td className="px-2 text-muted-foreground tabular-nums">{row.page}</td>
+										<td className="px-2 py-1">
+											<Input
+												aria-label={`Маркировка / KKS, строка ${index + 1}`}
+												className="h-8 min-w-0 border-transparent bg-transparent px-1 font-mono shadow-none hover:border-input focus-visible:border-ring dark:bg-transparent"
+												value={row.cableLabel}
+												disabled={locked}
+												onChange={(event) => update(index, "cableLabel", event.target.value)}
+											/>
+										</td>
+										<td className="text-center">
+											<label className="inline-flex size-8 cursor-pointer items-center justify-center">
+												<input
+													type="checkbox"
+													className="size-4 accent-primary"
+													aria-label={`Выполнен, строка ${index + 1}`}
+													checked={row.completed}
+													disabled={locked}
+													onChange={(event) => {
+														const completed = event.target.checked;
+														setRows((previous) =>
+															previous.map((item, i) => (i === index ? { ...item, completed } : item))
+														);
+														onRows(null);
+													}}
+												/>
+											</label>
+										</td>
+										<td className="pr-1">
+											<div className="flex items-center justify-end">
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													className="px-1.5 text-xs"
+													aria-label={`Детали строки ${index + 1}`}
+													aria-expanded={expandedRow === index}
+													onClick={() => setExpandedRow(expandedRow === index ? null : index)}>
+													Детали
+												</Button>
+												<Button
+													type="button"
+													variant="ghost"
+													size="icon-sm"
+													aria-label={`Исключить строку ${index + 1}`}
+													disabled={locked}
+													onClick={() => {
+														setRows((previous) => previous.filter((_, i) => i !== index));
+														setExpandedRow(null);
+														onRows(null);
+													}}>
+													<XIcon />
+												</Button>
+											</div>
+										</td>
+									</tr>
+									{expandedRow === index ? (
+										<tr>
+											<td colSpan={4} className="bg-muted/40 p-3">
+												<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+													<label className="grid gap-1 text-xs">
+														Страница
+														<Input
+															aria-label={`Страница строки ${index + 1}`}
+															type="number"
+															min={1}
+															max={50}
+															value={row.page}
+															disabled={locked}
+															onChange={(event) => {
+																const page = Number(event.target.value);
+																setRows((previous) =>
+																	previous.map((item, i) => (i === index ? { ...item, page } : item))
+																);
+																onRows(null);
+															}}
+														/>
+													</label>
+													{extraColumns.map(([key, label]) => (
+														<label key={key} className="grid gap-1 text-xs">
+															{label}
+															<Input
+																aria-label={`${label}, строка ${index + 1}`}
+																value={row[key]}
+																disabled={locked}
+																onChange={(event) => update(index, key, event.target.value)}
+															/>
+														</label>
+													))}
+												</div>
+												{row.sourceText || row.confidence !== null ? (
+													<p className="mt-3 break-words text-xs text-muted-foreground">
+														{row.confidence !== null ? `OCR ${Math.round(row.confidence)}% · ` : ""}
+														{row.sourceText}
+													</p>
+												) : null}
+											</td>
+										</tr>
+									) : null}
+								</tbody>
+							))}
+						</table>
+					</div>
+				</div>
+			) : null}
+			{!running ? (
+				<div className="flex flex-wrap gap-2">
+					<Button
+						type="button"
+						variant="outline"
+						disabled={running || reviewBusy || disabled}
+						onClick={() => {
+							setRows((previous) => [
+								...previous,
+								{ ...documentCableRowSchema.parse({ page: 1, cableLabel: "new" }), cableLabel: "" },
+							]);
+							onRows(null);
+						}}>
+						Добавить строку вручную
+					</Button>
+					<Button
+						type="button"
+						disabled={running || reviewBusy || disabled || rows.length === 0}
+						onClick={() => {
+							try {
+								const checked = rows.map((row) => documentCableRowSchema.parse(row));
+								onRows(checked);
+								toast.success("Строки проверены. Теперь выполните анализ по кабельной базе.");
+							} catch {
+								toast.error("Проверьте маркировки и номера страниц (1–50).");
+							}
+						}}>
+						Строки и выполнение проверены
+					</Button>
+				</div>
+			) : null}
 		</section>
 	);
 }

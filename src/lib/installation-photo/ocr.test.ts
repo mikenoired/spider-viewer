@@ -7,7 +7,7 @@ const worker = {
 };
 const createWorker = mock(async () => worker);
 mock.module("tesseract.js", () => ({ createWorker }));
-const { recognizeInstallationPhoto, recognizeDocumentCanvas } = await import("./ocr");
+const { recognizeInstallationPhoto, recognizeDocumentCanvas, openDocumentOcrWorker } = await import("./ocr");
 const originalBitmap = globalThis.createImageBitmap;
 const originalWindowBitmap = window.createImageBitmap;
 const originalGetContext = HTMLCanvasElement.prototype.getContext;
@@ -49,4 +49,34 @@ it("serializes camera and document work on the shared mutable OCR worker", async
 	finish({ data: { text: "", blocks: [] } });
 	await Promise.all([first, second]);
 	expect(worker.recognize.mock.calls.length).toBe(before + 2);
+});
+
+it("reads a page pass while the shared worker is busy and closes only the additional worker", async () => {
+	const column = {
+		setParameters: mock(async () => undefined),
+		terminate: mock(async () => undefined),
+		recognize: mock(async () => ({ data: { text: "1HX24K179", blocks: [] } })),
+	};
+	createWorker.mockResolvedValueOnce(column);
+	const reader = await openDocumentOcrWorker();
+	const canvas = document.createElement("canvas");
+	const started = Promise.withResolvers<void>();
+	const pending = Promise.withResolvers<{ data: { text: string; blocks: [] } }>();
+	worker.recognize.mockImplementationOnce(() => {
+		started.resolve();
+		return pending.promise;
+	});
+	const full = recognizeDocumentCanvas(canvas, () => undefined);
+	try {
+		await started.promise;
+		await expect(reader.recognize(canvas, () => undefined, "6")).resolves.toMatchObject({
+			text: "1HX24K179",
+		});
+		await reader.close();
+		expect(column.terminate).toHaveBeenCalledTimes(1);
+		expect(worker.terminate).not.toHaveBeenCalled();
+	} finally {
+		pending.resolve({ data: { text: "full", blocks: [] } });
+		await full;
+	}
 });

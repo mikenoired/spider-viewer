@@ -117,6 +117,7 @@ export function TaskAttachments({
 						<DocumentRecognition
 							key={revision}
 							file={file}
+							ownerId={session.id}
 							onRows={setRows}
 							disabled={pending}
 							onBusyChange={setOcrBusy}
