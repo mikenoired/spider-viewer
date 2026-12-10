@@ -67,14 +67,16 @@ describe.skipIf(!testUrl)("account management with PostgreSQL", () => {
    );
    create table task_comments (id uuid primary key, created_by_user_id uuid not null references users(id) on delete restrict, content text not null);
   `);
-		const migration = readFileSync(resolve("drizzle/0003_dark_joshua_kane.sql"), "utf8");
-		for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
+		for (const file of ["0003_dark_joshua_kane.sql", "0006_account_action_logs.sql"]) {
+			const migration = readFileSync(resolve("drizzle", file), "utf8");
+			for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
+		}
 		db = drizzle(client);
 		initialHash = await hashPassword(oldPassword);
 	});
 	beforeEach(async () => {
 		cookies.clear();
-		await client.unsafe("truncate task_comments, users cascade");
+		await client.unsafe("truncate task_comments, account_action_logs, users cascade");
 		await db.insert(users).values([master, worker].map((user) => ({ ...user, passwordHash: initialHash })));
 	});
 	afterAll(async () => {
