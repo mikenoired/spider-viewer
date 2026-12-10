@@ -27,6 +27,7 @@ import {
 	getCableExternalKey,
 	normalizeCableIdentityPart,
 } from "./import.server";
+import { remarkVisibility } from "./remarks.server";
 import type {
 	CreateKanbanRemarkInput,
 	CreateTaskCommentInput,
@@ -633,7 +634,8 @@ async function addDepartmentNotifications(
 	type: string,
 	message: string,
 	dedupePrefix: string,
-	excludeUserId?: string
+	excludeUserId?: string,
+	remarkId?: string
 ) {
 	if (!department) return;
 
@@ -647,6 +649,7 @@ async function addDepartmentNotifications(
 		.map((recipient) => ({
 			userId: recipient.id,
 			listId,
+			remarkId,
 			type,
 			message,
 			dedupeKey: `${dedupePrefix}:${recipient.id}`,
@@ -1330,7 +1333,7 @@ export async function createTaskComment(input: CreateTaskCommentInput, session: 
 export async function createKanbanRemark(input: CreateKanbanRemarkInput, session: AuthSession) {
 	const db = getDb();
 	const [list] = await db
-		.select({ id: priorityRoomLists.id })
+		.select({ status: priorityRoomLists.status })
 		.from(priorityRoomLists)
 		.where(eq(priorityRoomLists.id, input.listId))
 		.limit(1);
@@ -1364,32 +1367,30 @@ export async function createKanbanRemark(input: CreateKanbanRemarkInput, session
 			throw new Error("Получатель не относится к выбранному подразделению.");
 		}
 	}
-	const [remark] = await db
-		.insert(remarks)
-		.values({
-			targetType: selectedCableIds.length > 0 ? "cable" : "priority_list",
-			targetId: selectedCableIds[0] ?? input.listId,
-			listId: input.listId,
-			content: input.content,
-			stage: (
-				await db
-					.select({ status: priorityRoomLists.status })
-					.from(priorityRoomLists)
-					.where(eq(priorityRoomLists.id, input.listId))
-					.limit(1)
-			)[0]?.status,
-			assignedDepartment: input.assignedDepartment,
-			assignedUserId: input.assignedUserId,
-			createdByUserId: session.id,
-		})
-		.returning({ id: remarks.id });
-	if (!remark) throw new Error("Не удалось создать замечание.");
-	if (selectedCableIds.length > 0) {
-		await db
-			.insert(remarkCableItems)
-			.values(selectedCableIds.map((cableId) => ({ remarkId: remark.id, cableId })))
-			.onConflictDoNothing();
-	}
+	const remark = await db.transaction(async (tx) => {
+		const [created] = await tx
+			.insert(remarks)
+			.values({
+				targetType: selectedCableIds.length > 0 ? "cable" : "priority_list",
+				targetId: selectedCableIds[0] ?? input.listId,
+				listId: input.listId,
+				content: input.content,
+				comment: input.comment || null,
+				stage: list.status,
+				assignedDepartment: input.assignedDepartment,
+				assignedUserId: input.assignedUserId,
+				createdByUserId: session.id,
+			})
+			.returning({ id: remarks.id });
+		if (!created) throw new Error("Не удалось создать замечание.");
+		if (selectedCableIds.length > 0) {
+			await tx
+				.insert(remarkCableItems)
+				.values(selectedCableIds.map((cableId) => ({ remarkId: created.id, cableId })))
+				.onConflictDoNothing();
+		}
+		return created;
+	});
 
 	const event = await addTaskEvent(
 		input.listId,
@@ -1417,7 +1418,8 @@ export async function createKanbanRemark(input: CreateKanbanRemarkInput, session
 		"remark_assigned",
 		"Вашему подразделению адресовано замечание по списку кабелей.",
 		`remark-event:${event?.id ?? remark.id}`,
-		session.id
+		session.id,
+		remark.id
 	);
 	return remark;
 }
@@ -1540,7 +1542,11 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 					.where(eq(taskEvents.listId, listId))
 					.orderBy(asc(taskEvents.createdAt))
 			: Promise.resolve([]),
-		db.select().from(remarks).where(eq(remarks.listId, listId)).orderBy(desc(remarks.createdAt)),
+		db
+			.select()
+			.from(remarks)
+			.where(and(eq(remarks.listId, listId), session ? remarkVisibility(session) : undefined))
+			.orderBy(desc(remarks.createdAt)),
 		db
 			.select({
 				id: priorityRoomLists.id,
@@ -1647,15 +1653,34 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 export async function getMyNotifications(session: AuthSession) {
 	const db = getDb();
 	const rows = await db
-		.select()
+		.select({ notification: notifications, remarkId: remarks.id })
 		.from(notifications)
+		.leftJoin(
+			taskEvents,
+			and(
+				eq(notifications.type, "remark_assigned"),
+				eq(taskEvents.eventType, "remark"),
+				eq(taskEvents.listId, notifications.listId),
+				sql`${notifications.remarkId} is null`,
+				sql`${notifications.dedupeKey} = concat('remark-event:', ${taskEvents.id}, ':', ${notifications.userId})`
+			)
+		)
+		.leftJoin(
+			remarks,
+			and(
+				eq(remarks.listId, notifications.listId),
+				remarkVisibility(session),
+				sql`${remarks.id}::text = coalesce(${notifications.remarkId}::text, ${taskEvents.payload}->>'remarkId')`
+			)
+		)
 		.where(eq(notifications.userId, session.id))
 		.orderBy(desc(notifications.createdAt))
 		.limit(50);
-	return rows.map((row) => ({
-		...row,
-		createdAt: row.createdAt.toISOString(),
-		readAt: row.readAt?.toISOString() ?? null,
+	return rows.map(({ notification, remarkId }) => ({
+		...notification,
+		remarkId,
+		createdAt: notification.createdAt.toISOString(),
+		readAt: notification.readAt?.toISOString() ?? null,
 	}));
 }
 

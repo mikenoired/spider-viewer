@@ -22,7 +22,7 @@ export function KksGroupCard({
 			type="button"
 			onClick={onOpen}
 			className={cn(
-				"flex w-full flex-col gap-3 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-accent/50",
+				"flex w-full shrink-0 flex-col gap-3 rounded-lg border bg-card p-3 text-left wrap-anywhere transition-colors hover:bg-accent/50",
 				className
 			)}>
 			<div className="flex flex-col gap-1">

@@ -101,7 +101,7 @@ export function TaskAttachments({
 					type="button"
 					variant="outline"
 					disabled={pending}
-					className="justify-start whitespace-normal break-all"
+					className="h-auto min-h-8 justify-start py-1.5 text-left wrap-anywhere whitespace-normal"
 					onClick={() => void download(attachment.id, attachment.fileName)}>
 					{attachment.fileName} · {Math.ceil(attachment.sizeBytes / 1024)} КБ
 				</Button>

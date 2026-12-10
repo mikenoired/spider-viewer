@@ -1,8 +1,16 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 
 import type { AuthSession } from "@/lib/auth/shared";
 import { getDb } from "@/lib/db";
-import { cableChangeAuditLogs, changeAuditLogs, priorityRoomLists, remarks, users } from "@/lib/db/schema";
+import {
+	cableChangeAuditLogs,
+	cables,
+	changeAuditLogs,
+	priorityRoomLists,
+	remarkCableItems,
+	remarks,
+	users,
+} from "@/lib/db/schema";
 
 import type { CreateRemarkInput, RemarksData, UpdateRemarkStatusInput } from "./shared";
 
@@ -22,7 +30,52 @@ async function getUserLogins(ids: string[]) {
 	return new Map(rows.map((row) => [row.id, row.login]));
 }
 
-export async function getRemarksData(): Promise<RemarksData> {
+export function remarkVisibility(session: AuthSession) {
+	if (session.role === "super-admin") return undefined;
+	return or(
+		eq(remarks.createdByUserId, session.id),
+		eq(remarks.assignedUserId, session.id),
+		eq(remarks.assignedDepartment, session.department),
+		and(isNull(remarks.assignedUserId), isNull(remarks.assignedDepartment))
+	);
+}
+
+export async function getRemarkDetails(remarkId: string, session: AuthSession) {
+	const db = getDb();
+	const [remark] = await db
+		.select({
+			content: remarks.content,
+			comment: remarks.comment,
+			targetType: remarks.targetType,
+			targetId: remarks.targetId,
+		})
+		.from(remarks)
+		.where(and(eq(remarks.id, remarkId), remarkVisibility(session)))
+		.limit(1);
+	if (!remark) throw new Error("Замечание недоступно.");
+
+	const position = {
+		id: cables.id,
+		label: cables.cableLabel,
+		journal: cables.cableJournal,
+		number: cables.cableNumber,
+	};
+	const positions = await db
+		.select(position)
+		.from(remarkCableItems)
+		.innerJoin(cables, eq(cables.id, remarkCableItems.cableId))
+		.where(eq(remarkCableItems.remarkId, remarkId))
+		.orderBy(asc(cables.cableLabel), asc(cables.id));
+
+	if (positions.length === 0 && remark.targetType === "cable") {
+		const [cable] = await db.select(position).from(cables).where(eq(cables.id, remark.targetId));
+		if (cable) positions.push(cable);
+	}
+
+	return { content: remark.content, comment: remark.comment, positions };
+}
+
+export async function getRemarksData(session: AuthSession): Promise<RemarksData> {
 	const db = getDb();
 	const [cableChanges, roomChanges, lists, rows] = await Promise.all([
 		db
@@ -58,7 +111,7 @@ export async function getRemarksData(): Promise<RemarksData> {
 			})
 			.from(priorityRoomLists)
 			.orderBy(desc(priorityRoomLists.createdAt)),
-		db.select().from(remarks).orderBy(desc(remarks.createdAt)).limit(100),
+		db.select().from(remarks).where(remarkVisibility(session)).orderBy(desc(remarks.createdAt)).limit(100),
 	]);
 
 	const targets = [
@@ -92,7 +145,10 @@ export async function getRemarksData(): Promise<RemarksData> {
 			id: row.id,
 			targetType: row.targetType,
 			targetId: row.targetId,
-			targetLabel: labelsByTarget.get(`${row.targetType}:${row.targetId}`) ?? "Исходная запись недоступна",
+			listId: row.listId,
+			targetLabel: row.listId
+				? "Замечание по кабелям"
+				: (labelsByTarget.get(`${row.targetType}:${row.targetId}`) ?? "Исходная запись недоступна"),
 			content: row.content,
 			status: row.status,
 			createdAt: row.createdAt.toISOString(),

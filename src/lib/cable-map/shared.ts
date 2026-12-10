@@ -140,6 +140,7 @@ export const createKanbanRemarkSchema = z.object({
 	cableIds: z.array(z.string().uuid()).max(2_000).optional(),
 	applyToAll: z.boolean().optional(),
 	content: z.string().trim().min(3, "Опишите замечание.").max(4_000, "Замечание слишком длинное."),
+	comment: z.string().trim().max(4_000, "Комментарий слишком длинный.").optional(),
 	assignedDepartment: userDepartmentSchema.optional(),
 	assignedUserId: z.string().uuid().optional(),
 });
@@ -316,6 +317,7 @@ export type RemarkView = {
 	id: string;
 	targetType: RemarkTargetType;
 	targetId: string;
+	listId: string | null;
 	targetLabel: string;
 	content: string;
 	status: RemarkStatus;

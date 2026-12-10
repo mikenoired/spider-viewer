@@ -60,7 +60,7 @@ export const LevelBandView = memo(function LevelBandView({
 			style={
 				{
 					gridTemplateColumns: boardColumns,
-					gridTemplateRows: band.rows.map((row) => `${row.height}px`).join(" "),
+					gridTemplateRows: band.rows.map((row) => `minmax(${row.height}px, auto)`).join(" "),
 				} satisfies CSSProperties
 			}>
 			<div

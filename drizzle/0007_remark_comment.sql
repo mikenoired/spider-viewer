@@ -1,0 +1,1 @@
+ALTER TABLE "remarks" ADD COLUMN "comment" text;

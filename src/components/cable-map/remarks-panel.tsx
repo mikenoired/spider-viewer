@@ -12,6 +12,8 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { createRemark, updateRemarkStatus } from "@/lib/cable-map/functions";
 import type { RemarksData, RemarkTargetType } from "@/lib/cable-map/shared";
 
+import { RemarkDetails } from "./remark-details";
+
 const targetLabels: Record<RemarkTargetType, string> = {
 	cable: "Кабель",
 	cable_change: "Последнее изменение кабеля",
@@ -154,7 +156,7 @@ export function RemarksPanel({ data, canManage }: { data: RemarksData; canManage
 										{remark.status === "open" ? "Открыто" : "Решено"}
 									</Badge>
 								</div>
-								<p className="mt-3 whitespace-pre-wrap text-sm">{remark.content}</p>
+								<RemarkDetails remarkId={remark.id} label="Текст замечания" className="mt-3 text-sm" />
 								{canManage ? (
 									<Button
 										type="button"

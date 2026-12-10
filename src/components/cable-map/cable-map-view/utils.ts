@@ -2,8 +2,8 @@ import type { DashboardData, GraphBucketView, GraphGroupView } from "@/lib/cable
 
 import {
 	bandBorderThickness,
-	getPdfImportedRoomBlockHeight,
-	getPdfManualRoomBlockHeight,
+	getPdfImportedRoomBlockHeightForRooms,
+	getPdfManualRoomBlockHeightForRooms,
 	getZonePriority,
 	minPdfRowHeight,
 	pdfRowVerticalInset,
@@ -169,11 +169,13 @@ function getPdfRowHeight(dirtyGroup: GraphGroupView | null, cleanGroup: GraphGro
 function getPdfRenderedGroupHeight(group: GraphGroupView | null) {
 	if (!group) return minPdfRowHeight;
 
+	const visibleRooms = group.showDestinationRooms
+		? [...group.primaryRooms, ...group.secondaryRooms]
+		: group.primaryRooms;
+
 	return Math.max(
-		getPdfImportedRoomBlockHeight(
-			group.primaryRooms.length + (group.showDestinationRooms ? group.secondaryRooms.length : 0)
-		),
-		getPdfManualRoomBlockHeight(group.manualRooms.length)
+		getPdfImportedRoomBlockHeightForRooms(visibleRooms),
+		getPdfManualRoomBlockHeightForRooms(group.manualRooms)
 	);
 }
 

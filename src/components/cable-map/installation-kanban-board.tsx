@@ -28,6 +28,7 @@ import {
 	taskPriorities,
 } from "@/lib/cable-map/shared";
 
+import { RemarkDetails } from "./remark-details";
 import { TaskAttachments } from "./task-attachments";
 
 const columns: Array<{
@@ -121,7 +122,7 @@ function ListCard({
 	return (
 		<div
 			id={`kanban-task-${list.id}`}
-			className={`rounded-lg border bg-background p-3 shadow-sm ${
+			className={`min-w-0 rounded-lg border bg-background p-3 shadow-sm ${
 				list.priority === "high"
 					? "border-red-400"
 					: list.priority === "low"
@@ -129,13 +130,13 @@ function ListCard({
 						: "border-amber-300"
 			}`}>
 			<div className="flex items-start justify-between gap-2">
-				<div className="min-w-0">
+				<div className="min-w-0 flex-1">
 					<div className="truncate text-sm font-semibold">
 						{list.taskCode ? `${list.taskCode} · ` : ""}
 						{list.title}
 					</div>
 					<div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-						<UserIcon className="size-3.5" />
+						<UserIcon className="size-3.5 shrink-0" />
 						<span className="truncate">Автор: {list.authorName}</span>
 					</div>
 				</div>
@@ -143,7 +144,7 @@ function ListCard({
 					{list.roomCount}
 				</Badge>
 			</div>
-			<div className="mt-2 grid gap-1 text-xs text-muted-foreground">
+			<div className="mt-2 grid grid-cols-1 gap-1 text-xs wrap-anywhere text-muted-foreground">
 				<span>
 					Приоритет: {list.priority === "high" ? "высокий" : list.priority === "low" ? "низкий" : "обычный"}
 				</span>
@@ -168,6 +169,7 @@ function ListCard({
 						type="button"
 						size="sm"
 						variant="outline"
+						className="h-auto min-h-7 max-w-full py-1 wrap-anywhere whitespace-normal"
 						disabled={pending}
 						onClick={() => onTransition(list, item.action, item.status)}>
 						{pending ? <LoaderCircleIcon className="animate-spin" /> : null}
@@ -193,6 +195,7 @@ function TaskDialog({
 	const [recipients, setRecipients] = useState<Awaited<ReturnType<typeof getTaskRecipients>>>([]);
 	const [comment, setComment] = useState("");
 	const [remark, setRemark] = useState("");
+	const [remarkComment, setRemarkComment] = useState("");
 	const [selectedCableIds, setSelectedCableIds] = useState<string[]>([]);
 	const [applyToAll, setApplyToAll] = useState(false);
 	const [rejectedCableIds, setRejectedCableIds] = useState<string[]>([]);
@@ -241,11 +244,13 @@ function TaskDialog({
 					cableIds: selectedCableIds,
 					applyToAll,
 					content: remark,
+					comment: remarkComment,
 					assignedDepartment: department,
 					assignedUserId: assignedUserId || undefined,
 				},
 			});
 			setRemark("");
+			setRemarkComment("");
 			await refresh();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось создать замечание.");
@@ -298,15 +303,15 @@ function TaskDialog({
 
 	return (
 		<Dialog open={Boolean(list)} onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-none overflow-y-auto sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] lg:max-w-5xl xl:max-w-6xl">
+			<DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-none grid-cols-1 overflow-y-auto wrap-anywhere sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] lg:max-w-5xl xl:max-w-6xl">
 				<DialogHeader>
-					<DialogTitle className="pr-8 break-words">{getDisplayFileName(list?.fileName)}</DialogTitle>
+					<DialogTitle className="pr-8">{getDisplayFileName(list?.fileName)}</DialogTitle>
 					<DialogDescription>
 						Состояние задачи, кабели, комментарии, замечания и история сохраняются на сервере.
 					</DialogDescription>
 				</DialogHeader>
 				{task ? (
-					<div className="grid gap-4">
+					<div className="grid grid-cols-1 gap-4">
 						<div className="grid gap-2 rounded-lg border p-3 text-sm sm:grid-cols-2">
 							<span>Статус: {columns.find((column) => column.status === task.list.status)?.title}</span>
 							<span>Карточка: {task.list.taskCode ?? "—"}</span>
@@ -409,7 +414,7 @@ function TaskDialog({
 							{task.comments.map((item) => (
 								<div key={item.id} className="rounded border p-2 text-sm">
 									<b>{item.login}</b> · {new Date(item.createdAt).toLocaleString("ru-RU")}
-									<div>{item.content}</div>
+									<div className="whitespace-pre-wrap">{item.content}</div>
 								</div>
 							))}
 						</section>
@@ -421,6 +426,15 @@ function TaskDialog({
 								onChange={(event) => setRemark(event.target.value)}
 								placeholder="Опишите проблему"
 							/>
+							<label className="grid gap-1 text-sm">
+								<span>Комментарий к замечанию (необязательно)</span>
+								<textarea
+									className="min-h-16 rounded-md border bg-background p-2"
+									maxLength={4000}
+									value={remarkComment}
+									onChange={(event) => setRemarkComment(event.target.value)}
+								/>
+							</label>
 							<div className="grid gap-2 sm:grid-cols-3">
 								<label className="flex items-center gap-2 text-sm">
 									<input
@@ -431,7 +445,7 @@ function TaskDialog({
 									Применить ко всем
 								</label>
 								<select
-									className="h-9 rounded-md border bg-background px-2"
+									className="h-9 min-w-0 rounded-md border bg-background px-2"
 									value={department}
 									onChange={(event) => setDepartment(event.target.value as UserDepartment)}>
 									{departments.map((item) => (
@@ -441,7 +455,7 @@ function TaskDialog({
 									))}
 								</select>
 								<select
-									className="h-9 rounded-md border bg-background px-2"
+									className="h-9 min-w-0 rounded-md border bg-background px-2"
 									value={assignedUserId}
 									onChange={(event) => setAssignedUserId(event.target.value)}>
 									<option value="">Всем подразделениям</option>
@@ -457,7 +471,7 @@ function TaskDialog({
 							<div className="max-h-32 overflow-auto rounded border p-2 text-sm">
 								<div className="mb-1 text-muted-foreground">Позиции замечания (можно несколько):</div>
 								{task.items.map((item) => (
-									<label key={item.cableId} className="mr-3 inline-flex items-center gap-1 py-1">
+									<label key={item.cableId} className="inline-flex max-w-full items-center gap-1 py-1 pr-3">
 										<input
 											type="checkbox"
 											disabled={applyToAll}
@@ -484,7 +498,8 @@ function TaskDialog({
 							</Button>
 							{task.remarks.map((item) => (
 								<div key={item.id} className="rounded border p-2 text-sm">
-									{item.content}
+									<p className="whitespace-pre-wrap">{item.content}</p>
+									{item.comment ? <p className="mt-1 whitespace-pre-wrap">{item.comment}</p> : null}
 									{item.cableIds.length > 0 ? (
 										<div className="text-muted-foreground">Позиций: {item.cableIds.length}</div>
 									) : null}
@@ -498,7 +513,7 @@ function TaskDialog({
 									<div
 										key={item.id}
 										className="flex items-start justify-between gap-2 text-sm text-muted-foreground">
-										<span>
+										<span className="min-w-0">
 											{new Date(item.createdAt).toLocaleString("ru-RU")} — {item.message}
 											{item.revertedAt ? " (отменено)" : ""}
 										</span>
@@ -664,8 +679,8 @@ export function InstallationKanbanBoard({
 
 	return (
 		<>
-			<Card id="kanban">
-				<CardHeader>
+			<Card id="kanban" className="min-w-0">
+				<CardHeader className="grid-cols-1 wrap-anywhere">
 					<CardTitle className="flex items-center gap-2">
 						<ClipboardListIcon className="size-4" />
 						Kanban списков кабелей
@@ -675,9 +690,22 @@ export function InstallationKanbanBoard({
 						сервере по роли и подразделению.
 					</CardDescription>
 					{notifications.length > 0 ? (
-						<div className="mt-2 grid gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+						<div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
 							<div className="font-medium">Уведомления</div>
 							{notifications.slice(0, 5).map((notification) => {
+								if (notification.type === "remark_assigned") {
+									return notification.remarkId ? (
+										<RemarkDetails
+											key={notification.id}
+											remarkId={notification.remarkId}
+											label={notification.message}
+											className="rounded border bg-background p-2"
+										/>
+									) : (
+										<div key={notification.id}>Замечание недоступно.</div>
+									);
+								}
+
 								const target = notification.listId
 									? lists.find((list) => list.id === notification.listId)
 									: null;
@@ -699,11 +727,11 @@ export function InstallationKanbanBoard({
 					) : null}
 				</CardHeader>
 				<CardContent className="overflow-x-auto">
-					<div className="grid min-w-[72rem] grid-cols-5 gap-3">
+					<div className="grid grid-cols-[repeat(5,minmax(11rem,1fr))] gap-3">
 						{columns.map((column) => (
 							<div
 								key={column.status}
-								className={`flex min-h-72 flex-col rounded-lg border ${column.className}`}>
+								className={`flex min-h-72 min-w-0 flex-col rounded-lg border ${column.className}`}>
 								<div className="border-b p-3">
 									<div className="flex items-start justify-between gap-2 text-sm font-semibold">
 										<span>{column.title}</span>
@@ -711,7 +739,7 @@ export function InstallationKanbanBoard({
 									</div>
 									<div className="mt-1 text-xs text-muted-foreground">{column.description}</div>
 								</div>
-								<div className="grid flex-1 content-start gap-2 p-3">
+								<div className="grid flex-1 grid-cols-1 content-start gap-2 p-3">
 									{listsByStatus[column.status].map((list) => (
 										<ListCard
 											key={list.id}
