@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 
 import * as documentOcr from "@/lib/cable-map/document-ocr";
 import * as cachedOcr from "@/lib/cable-map/document-ocr-cache";
+import { clearDocumentOcrJobs } from "@/lib/cable-map/document-ocr-job";
 
 const { documentCableRowSchema } = await import("@/lib/cable-map/task-documents");
 const reread = mock(async () => ({ preview: "data:image/png;base64,AA==", labels: ["1HX98K173"] }));
@@ -49,6 +50,7 @@ const { CableTaskImportCard } = await import("./cable-task-import-card");
 const { TaskAttachments } = await import("./task-attachments");
 afterEach(() => {
 	cleanup();
+	for (const ownerId of ["user-1", "reader", "user-id"]) clearDocumentOcrJobs(ownerId);
 	cacheSpy?.mockRestore();
 	recognizeSpy?.mockRestore();
 	rereadSpy?.mockRestore();
@@ -319,4 +321,84 @@ it("uploads an attachment with manual completion when OCR could not open the fil
 	expect(JSON.parse(String(attach.mock.calls[0]![0].data.get("reviewedRows")))).toMatchObject([
 		{ page: 3, cableLabel: "1HX98K177", completed: false },
 	]);
+});
+
+it("continues OCR while the Kanban page is unmounted and restores the result on return", async () => {
+	const started = Promise.withResolvers<AbortSignal>();
+	const nextPage = Promise.withResolvers<void>();
+	recognizeDocument.mockImplementationOnce(async (_file, onPage, onProgress, signal) => {
+		const readPage = (page: number, cableLabel: string) =>
+			onPage({
+				page,
+				preview: "",
+				rotation: 0,
+				text: cableLabel,
+				rows: [documentCableRowSchema.parse({ page, cableLabel, completed: true })],
+				error: null,
+			});
+		onProgress("Подготовка страниц PDF", 2);
+		readPage(1, "1HX98K176");
+		started.resolve(signal);
+		await nextPage.promise;
+		signal.throwIfAborted();
+		readPage(2, "1HX98K177");
+	});
+	const form = (
+		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
+	);
+	const screenState = render(form);
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["%PDF-1.7"], "continue.pdf")] },
+	});
+	await act(async () => {
+		fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+		await started.promise;
+	});
+	screenState.rerender(<div>Другая вкладка приложения</div>);
+	const aborted = (await started.promise).aborted;
+	screenState.rerender(form);
+	const progress = screen.queryByRole("progressbar", { name: "Распознавание документа" });
+	const restoredProgress = progress?.getAttribute("aria-valuetext");
+	screenState.rerender(<div>Другая вкладка приложения</div>);
+	await act(async () => nextPage.resolve());
+	expect(aborted).toBe(false);
+	expect(restoredProgress).toBe("1 из 2 страниц");
+	screenState.rerender(form);
+	expect(((await screen.findByLabelText("Маркировка / KKS, строка 1")) as HTMLInputElement).value).toBe(
+		"1HX98K176"
+	);
+	expect((screen.getByLabelText("Маркировка / KKS, строка 2") as HTMLInputElement).value).toBe("1HX98K177");
+	expect(recognizeDocument).toHaveBeenCalledTimes(1);
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["%PDF-1.7"], "replacement.pdf")] },
+	});
+	expect(screen.queryByLabelText("Маркировка / KKS, строка 1")).toBeNull();
+});
+
+it("restores a closed attachment draft only for its card and clears it on account cleanup", async () => {
+	const form = (listId: string) => (
+		<TaskAttachments
+			key={listId}
+			listId={listId}
+			status="in_progress"
+			session={{ id: "user-id", role: "user", login: "tester", department: "skm" }}
+			attachments={[]}
+			onChange={async () => undefined}
+		/>
+	);
+	const screenState = render(form("card-1"));
+	fireEvent.change(screen.getByLabelText("Прикрепить PDF или скан"), {
+		target: { files: [new File(["%PDF-1.7"], "attachment.pdf")] },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+	await screen.findByText(/Распознавание закончено/);
+
+	screenState.rerender(form("card-2"));
+	expect(screen.queryByText("Документ: attachment.pdf")).toBeNull();
+
+	screenState.rerender(form("card-1"));
+	expect(screen.getByText("Документ: attachment.pdf")).toBeTruthy();
+	expect(screen.getByLabelText("Маркировка / KKS, строка 1")).toBeTruthy();
+	act(() => clearDocumentOcrJobs("user-id"));
+	expect(screen.queryByText("Документ: attachment.pdf")).toBeNull();
 });

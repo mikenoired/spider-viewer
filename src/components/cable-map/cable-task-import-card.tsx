@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { AuthSession } from "@/lib/auth/shared";
 import { departmentLabels } from "@/lib/auth/shared";
+import { useDocumentOcrJob } from "@/lib/cable-map/document-ocr-job";
 import { analyzeCableTaskList, seedKanbanDemo, uploadCableTaskList } from "@/lib/cable-map/functions";
 import type { PriorityListKanbanStatus, TaskPriority } from "@/lib/cable-map/shared";
 import { type DocumentCableRow, getTaskDocumentStage, isTaskDocument } from "@/lib/cable-map/task-documents";
@@ -40,9 +41,12 @@ function parseDeadline(value: string, pattern: string) {
 
 export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const router = useRouter();
-	const [file, setFile] = useState<File | null>(null);
+	const ocr = useDocumentOcrJob(session.id);
+	const [selectedFile, setFile] = useState<File | null>(null);
+	const file = selectedFile ?? ocr.job?.file ?? null;
 	const [fileRevision, setFileRevision] = useState(0);
-	const [recognizingDocument, setRecognizingDocument] = useState(false);
+	const [rereadingDocument, setRereadingDocument] = useState(false);
+	const recognizingDocument = Boolean(ocr.job?.running || rereadingDocument);
 	const [reviewedRows, setReviewedRows] = useState<DocumentCableRow[] | null>(null);
 	const scan = Boolean(file && isTaskDocument(file));
 	const [analysis, setAnalysis] = useState<Analysis | null>(null);
@@ -114,6 +118,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			);
 			setAnalysis(null);
 			setFile(null);
+			ocr.clear();
 			setDocumentReview([]);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось импортировать список.");
@@ -223,6 +228,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							accept=".ods,.xlsx,.xls,.pdf,.png,.jpg,.jpeg"
 							disabled={analyzing || importing || recognizingDocument}
 							onChange={(event) => {
+								ocr.clear();
 								setFileRevision((previous) => previous + 1);
 								setFile(event.target.files?.[0] ?? null);
 								setAnalysis(null);
@@ -242,11 +248,11 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 					<DocumentRecognition
 						key={fileRevision}
 						file={file}
-						ownerId={session.id}
+						ocr={ocr}
 						review={documentReview}
 						onResetReview={() => setDocumentReview([])}
 						disabled={analyzing || importing}
-						onBusyChange={setRecognizingDocument}
+						onBusyChange={setRereadingDocument}
 						onRows={(rows) => {
 							setReviewedRows(rows);
 							setAnalysis(null);

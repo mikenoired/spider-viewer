@@ -1,14 +1,13 @@
 "use client";
 
 import { XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import type { DocumentPageResult } from "@/lib/cable-map/document-ocr";
-import { recognizeCachedTaskDocument } from "@/lib/cable-map/document-ocr-cache";
+import type { useDocumentOcrJob } from "@/lib/cable-map/document-ocr-job";
 import {
 	type DocumentCableRow,
 	documentCableRowSchema,
@@ -35,7 +34,7 @@ const extraColumns = Object.entries(columns).filter(([key]) => key !== "cableLab
 
 export function DocumentRecognition({
 	file,
-	ownerId,
+	ocr,
 	review,
 	onResetReview,
 	onRows,
@@ -43,20 +42,22 @@ export function DocumentRecognition({
 	onBusyChange,
 }: {
 	file: File;
-	ownerId: string;
+	ocr: ReturnType<typeof useDocumentOcrJob>;
 	review?: DocumentReviewItem[];
 	onResetReview?: () => void;
 	onRows: (rows: DocumentCableRow[] | null) => void;
 	disabled: boolean;
-	onBusyChange: (busy: boolean) => void;
+	onBusyChange?: (busy: boolean) => void;
 }) {
-	const [pages, setPages] = useState<DocumentPageResult[]>([]);
-	const [totalPages, setTotalPages] = useState<number | null>(null);
-	const [rows, setRows] = useState<DocumentCableRow[]>([]);
-	const [message, setMessage] = useState("");
-	const [running, setRunning] = useState(false);
-	const [rotation, setRotation] = useState("auto");
-	const [engine, setEngine] = useState<"paddle" | "tesseract">("paddle");
+	const { job } = ocr;
+	const pages = job?.pages ?? [];
+	const totalPages = job?.totalPages ?? null;
+	const message = job?.message;
+	const running = job?.running ?? false;
+	const [editedRows, setEditedRows] = useState<DocumentCableRow[] | null>(null);
+	const rows = editedRows ?? job?.rows ?? [];
+	const [rotation, setRotation] = useState(String(job?.rotation ?? "auto"));
+	const [engine, setEngine] = useState<"paddle" | "tesseract">(job?.engine ?? "paddle");
 	const [reviewBusy, setReviewBusy] = useState(false);
 	const [originalPage, setOriginalPage] = useState(1);
 	const [expandedRow, setExpandedRow] = useState<number | null>(null);
@@ -64,59 +65,17 @@ export function DocumentRecognition({
 	const [manualStatus, setManualStatus] = useState("");
 	const [manualPage, setManualPage] = useState("1");
 	const manualPageLimit = file.name.toLowerCase().endsWith(".pdf") ? (totalPages ?? 50) : 1;
-	const controller = useRef<AbortController | null>(null);
-	useEffect(() => () => controller.current?.abort(), []);
-	async function recognize() {
-		const abort = new AbortController();
-		controller.current = abort;
-		setRunning(true);
-		onBusyChange(true);
-		setPages([]);
-		setTotalPages(null);
-		setMessage("Подготовка документа…");
-		setRows([]);
+	function setRows(update: (previous: DocumentCableRow[]) => DocumentCableRow[]) {
+		setEditedRows((previous) => update(previous ?? job?.rows ?? []));
+	}
+
+	function recognize() {
+		setEditedRows(null);
 		setOriginalPage(1);
 		setExpandedRow(null);
 		onRows(null);
 		onResetReview?.();
-		const collected: DocumentCableRow[] = [];
-		try {
-			const cached = await recognizeCachedTaskDocument(
-				ownerId,
-				file,
-				(page) => {
-					if (abort.signal.aborted) return;
-					setPages((previous) => [...previous, page]);
-					collected.push(...page.rows);
-				},
-				(text, total) => {
-					if (abort.signal.aborted) return;
-					if (total !== undefined) setTotalPages(total);
-					setMessage(text);
-				},
-				abort.signal,
-				rotation === "auto" ? null : Number(rotation),
-				engine
-			);
-			abort.signal.throwIfAborted();
-			setMessage(
-				cached
-					? "Открыт сохранённый черновик. Проверьте строки перед новым анализом базы."
-					: "Распознавание закончено. Проверьте страницы, исправьте и подтвердите строки."
-			);
-		} catch (error) {
-			setMessage(
-				abort.signal.aborted
-					? "Распознавание отменено. Частичный результат требует проверки."
-					: error instanceof Error
-						? error.message
-						: "Ошибка распознавания."
-			);
-		} finally {
-			setRows(collected);
-			setRunning(false);
-			onBusyChange(false);
-		}
+		void ocr.start(file, rotation === "auto" ? null : Number(rotation), engine);
 	}
 	function update(index: number, key: keyof typeof columns, value: string) {
 		setRows((previous) =>
@@ -176,9 +135,10 @@ export function DocumentRecognition({
 	const original = pages.find((page) => page.page === originalPage);
 	return (
 		<section className="grid min-w-0 gap-4 border-t pt-4">
+			{job ? <p className="break-all text-sm text-muted-foreground">Документ: {file.name}</p> : null}
 			{!running ? (
 				<div className="flex flex-wrap items-center gap-2">
-					<Button type="button" disabled={locked} onClick={() => void recognize()}>
+					<Button type="button" disabled={locked} onClick={recognize}>
 						Распознать PDF / скан
 					</Button>
 					<select
@@ -213,7 +173,7 @@ export function DocumentRecognition({
 								? "Подготовка документа…"
 								: `Страниц обработано: ${pages.length} из ${totalPages} · ${pageProgress}%`}
 						</p>
-						<Button type="button" variant="ghost" size="sm" onClick={() => controller.current?.abort()}>
+						<Button type="button" variant="ghost" size="sm" onClick={ocr.cancel}>
 							Отменить распознавание
 						</Button>
 					</div>
@@ -281,7 +241,7 @@ export function DocumentRecognition({
 					disabled={running || disabled}
 					onBusyChange={(busy) => {
 						setReviewBusy(busy);
-						onBusyChange(busy);
+						onBusyChange?.(busy);
 					}}
 					onApply={(index, label) => update(index, "cableLabel", label)}
 				/>

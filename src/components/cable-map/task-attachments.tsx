@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { AuthSession } from "@/lib/auth/shared";
+import { useDocumentOcrJob } from "@/lib/cable-map/document-ocr-job";
 import { attachKanbanFile, downloadKanbanFile } from "@/lib/cable-map/functions";
 import type { PriorityListKanbanStatus } from "@/lib/cable-map/shared";
 import type { DocumentCableRow } from "@/lib/cable-map/task-documents";
@@ -29,9 +30,11 @@ export function TaskAttachments({
 }) {
 	const [report, setReport] = useState<Awaited<ReturnType<typeof attachKanbanFile>>["report"]>(null);
 	const [pending, setPending] = useState(false);
-	const [file, setFile] = useState<File | null>(null);
+	const ocr = useDocumentOcrJob(session.id, listId);
+	const [selectedFile, setFile] = useState<File | null>(null);
+	const file = selectedFile ?? ocr.job?.file ?? null;
 	const [recognize, setRecognize] = useState(true);
-	const [ocrBusy, setOcrBusy] = useState(false);
+	const ocrBusy = Boolean(ocr.job?.running);
 	const [rows, setRows] = useState<DocumentCableRow[] | null>(null);
 	const [revision, setRevision] = useState(0);
 	const input = useRef<HTMLInputElement>(null);
@@ -47,6 +50,7 @@ export function TaskAttachments({
 			setReport(result.report);
 			await onChange();
 			setFile(null);
+			ocr.clear();
 			setRows(null);
 			if (input.current) input.current.value = "";
 			toast.success(
@@ -110,6 +114,8 @@ export function TaskAttachments({
 							checked={recognize}
 							disabled={pending || ocrBusy}
 							onChange={(event) => {
+								setFile(file);
+								ocr.clear();
 								setRecognize(event.target.checked);
 								setRows(null);
 								setRevision((value) => value + 1);
@@ -124,20 +130,14 @@ export function TaskAttachments({
 						accept={taskDocumentAccept}
 						disabled={pending || ocrBusy}
 						onChange={(event) => {
+							ocr.clear();
 							setFile(event.target.files?.[0] ?? null);
 							setRows(null);
 							setRevision((value) => value + 1);
 						}}
 					/>
 					{file && recognize ? (
-						<DocumentRecognition
-							key={revision}
-							file={file}
-							ownerId={session.id}
-							onRows={setRows}
-							disabled={pending}
-							onBusyChange={setOcrBusy}
-						/>
+						<DocumentRecognition key={revision} file={file} ocr={ocr} onRows={setRows} disabled={pending} />
 					) : null}
 					<Button
 						type="button"
