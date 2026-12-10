@@ -49,11 +49,7 @@ export function InstallationColumn({
 	const Icon = style.icon;
 
 	return (
-		<section
-			className={cn(
-				"flex min-h-0 w-[20rem] shrink-0 flex-col gap-3 rounded-lg border p-3 sm:w-[22rem]",
-				style.className
-			)}>
+		<section className={cn("flex min-h-0 min-w-0 flex-col gap-3 rounded-lg border p-3", style.className)}>
 			<div className="flex items-center justify-between gap-3">
 				<h2 className={cn("flex items-center gap-2 text-sm font-medium", style.headerClassName)}>
 					<span className={cn("flex size-7 items-center justify-center rounded-md", style.iconClassName)}>

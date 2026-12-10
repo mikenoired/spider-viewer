@@ -144,7 +144,7 @@ function ListCard({
 					{list.roomCount}
 				</Badge>
 			</div>
-			<div className="mt-2 grid gap-1 text-xs text-muted-foreground">
+			<div className="mt-2 grid grid-cols-1 gap-1 text-xs wrap-anywhere text-muted-foreground">
 				<span>
 					Приоритет: {list.priority === "high" ? "высокий" : list.priority === "low" ? "низкий" : "обычный"}
 				</span>
@@ -169,6 +169,7 @@ function ListCard({
 						type="button"
 						size="sm"
 						variant="outline"
+						className="h-auto min-h-7 max-w-full py-1 whitespace-normal"
 						disabled={pending}
 						onClick={() => onTransition(list, item.action, item.status)}>
 						{pending ? <LoaderCircleIcon className="animate-spin" /> : null}
@@ -302,15 +303,15 @@ function TaskDialog({
 
 	return (
 		<Dialog open={Boolean(list)} onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-none overflow-y-auto sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] lg:max-w-5xl xl:max-w-6xl">
+			<DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-none grid-cols-1 overflow-y-auto wrap-anywhere sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] lg:max-w-5xl xl:max-w-6xl">
 				<DialogHeader>
-					<DialogTitle className="pr-8 break-words">{getDisplayFileName(list?.fileName)}</DialogTitle>
+					<DialogTitle className="pr-8">{getDisplayFileName(list?.fileName)}</DialogTitle>
 					<DialogDescription>
 						Состояние задачи, кабели, комментарии, замечания и история сохраняются на сервере.
 					</DialogDescription>
 				</DialogHeader>
 				{task ? (
-					<div className="grid gap-4">
+					<div className="grid grid-cols-1 gap-4">
 						<div className="grid gap-2 rounded-lg border p-3 text-sm sm:grid-cols-2">
 							<span>Статус: {columns.find((column) => column.status === task.list.status)?.title}</span>
 							<span>Карточка: {task.list.taskCode ?? "—"}</span>
@@ -413,7 +414,7 @@ function TaskDialog({
 							{task.comments.map((item) => (
 								<div key={item.id} className="rounded border p-2 text-sm">
 									<b>{item.login}</b> · {new Date(item.createdAt).toLocaleString("ru-RU")}
-									<div className="break-words whitespace-pre-wrap">{item.content}</div>
+									<div className="whitespace-pre-wrap">{item.content}</div>
 								</div>
 							))}
 						</section>
@@ -444,7 +445,7 @@ function TaskDialog({
 									Применить ко всем
 								</label>
 								<select
-									className="h-9 rounded-md border bg-background px-2"
+									className="h-9 min-w-0 rounded-md border bg-background px-2"
 									value={department}
 									onChange={(event) => setDepartment(event.target.value as UserDepartment)}>
 									{departments.map((item) => (
@@ -454,7 +455,7 @@ function TaskDialog({
 									))}
 								</select>
 								<select
-									className="h-9 rounded-md border bg-background px-2"
+									className="h-9 min-w-0 rounded-md border bg-background px-2"
 									value={assignedUserId}
 									onChange={(event) => setAssignedUserId(event.target.value)}>
 									<option value="">Всем подразделениям</option>
@@ -470,7 +471,7 @@ function TaskDialog({
 							<div className="max-h-32 overflow-auto rounded border p-2 text-sm">
 								<div className="mb-1 text-muted-foreground">Позиции замечания (можно несколько):</div>
 								{task.items.map((item) => (
-									<label key={item.cableId} className="mr-3 inline-flex items-center gap-1 py-1">
+									<label key={item.cableId} className="inline-flex max-w-full items-center gap-1 py-1 pr-3">
 										<input
 											type="checkbox"
 											disabled={applyToAll}
@@ -678,8 +679,8 @@ export function InstallationKanbanBoard({
 
 	return (
 		<>
-			<Card id="kanban">
-				<CardHeader>
+			<Card id="kanban" className="min-w-0">
+				<CardHeader className="grid-cols-1 wrap-anywhere">
 					<CardTitle className="flex items-center gap-2">
 						<ClipboardListIcon className="size-4" />
 						Kanban списков кабелей
@@ -689,7 +690,7 @@ export function InstallationKanbanBoard({
 						сервере по роли и подразделению.
 					</CardDescription>
 					{notifications.length > 0 ? (
-						<div className="mt-2 grid gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+						<div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
 							<div className="font-medium">Уведомления</div>
 							{notifications.slice(0, 5).map((notification) => {
 								if (notification.type === "remark_assigned") {
@@ -726,7 +727,7 @@ export function InstallationKanbanBoard({
 					) : null}
 				</CardHeader>
 				<CardContent className="overflow-x-auto">
-					<div className="grid min-w-[72rem] grid-cols-5 gap-3">
+					<div className="grid grid-cols-[repeat(5,minmax(11rem,1fr))] gap-3">
 						{columns.map((column) => (
 							<div
 								key={column.status}
@@ -738,7 +739,7 @@ export function InstallationKanbanBoard({
 									</div>
 									<div className="mt-1 text-xs text-muted-foreground">{column.description}</div>
 								</div>
-								<div className="grid flex-1 content-start gap-2 p-3">
+								<div className="grid flex-1 grid-cols-1 content-start gap-2 p-3">
 									{listsByStatus[column.status].map((list) => (
 										<ListCard
 											key={list.id}

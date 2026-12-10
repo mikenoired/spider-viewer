@@ -100,7 +100,7 @@ export function InstallationBoard({
 	}
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-4">
+		<div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 px-4 pb-4">
 			<InstallationStatusBar
 				isOnline={board.isOnline}
 				outboxCount={board.outboxCount}
@@ -137,7 +137,7 @@ export function InstallationBoard({
 						onOpen={(group) => setProcessingGroupId(group.id)}
 					/>
 					<div className="flex min-h-[calc(100svh-var(--app-shell-header-height)-var(--app-shell-content-padding)-5rem)] flex-1 overflow-x-auto pb-2">
-						<div className="flex min-h-full w-max gap-3">
+						<div className="grid min-h-full w-full grid-cols-[repeat(3,minmax(16rem,1fr))] gap-3">
 							<InstallationColumn
 								columnId="not_started"
 								groups={board.data.columns.not_started}

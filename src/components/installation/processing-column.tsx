@@ -18,7 +18,7 @@ export function ProcessingColumn({
 				<h2 className="text-sm font-medium">{installationColumnLabels.processing}</h2>
 				<Badge variant="secondary">{groups.length}</Badge>
 			</div>
-			<div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+			<div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
 				{groups.map((group) => (
 					<ProcessingCard key={group.id} group={group} onOpen={() => onOpen(group)} />
 				))}
@@ -32,7 +32,7 @@ function ProcessingCard({ group, onOpen }: { group: InstallationProcessingGroupV
 		<button
 			type="button"
 			onClick={onOpen}
-			className="rounded-lg border bg-card p-3 text-left transition-colors hover:bg-accent/50">
+			className="rounded-lg border bg-card p-3 text-left wrap-anywhere transition-colors hover:bg-accent/50">
 			<div className="text-sm font-medium">{group.name}</div>
 			<div className="mt-2 flex flex-wrap gap-2">
 				<Badge variant="outline">
