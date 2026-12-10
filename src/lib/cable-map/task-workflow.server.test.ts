@@ -6,9 +6,9 @@ import type { AuthSession } from "@/lib/auth/shared";
 import { splitKanbanTaskSchema } from "@/lib/cable-map/shared";
 
 import { getCableExternalKey } from "./import.server";
+import { getAllowedImportStages } from "./task-documents";
 import {
 	createImportableTaskMatches,
-	getAllowedImportStages,
 	matchParsedTaskCables,
 	parseTaskCableRows,
 	parseTaskCableWorkbook,
@@ -512,4 +512,56 @@ describe("Kanban import permissions", () => {
 			toRoom: "АЭ607/1",
 		});
 	});
+});
+
+it("reads only first-column pluses, preserves physical rows, and matches strict identifiers", () => {
+	const workbook = createWorkbookBuffer([
+		{
+			name: "Журнал",
+			rows: [
+				["Сводная"],
+				[
+					"Отметка о выполнении",
+					"Договор",
+					"Проект",
+					"Наименование",
+					"№ кабеля",
+					"Марка кабеля",
+					"Марка кабеля",
+					"Трассировка",
+				],
+				["+", "", "", "А-218495", "1.0001", "1BV13-200", "ВВГ", ""],
+				[],
+				["", "", "", "", "1.0001", "", "", "+"],
+				["+", "", "", "", "1.0002", "1BV13-999", "ВВГ", ""],
+				["+", "", "", "", "", "", "", ""],
+			],
+		},
+	]);
+	const { parsed } = parseTaskCableWorkbook("new.xlsx", workbook);
+	expect(parsed.map(({ rowIndex, mounted, progress }) => [rowIndex, mounted, progress])).toEqual([
+		[3, true, null],
+		[5, false, null],
+		[6, true, null],
+		[7, true, null],
+	]);
+	const result = matchParsedTaskCables(parsed, [
+		baseCable(),
+		baseCable({ id: "cable-2", cableMarking: "1BV13-201", cableLabel: "1BV13-201" }),
+		baseCable({ id: "cable-3", cableNumber: "1.0002", cableMarking: "1BV13-202", cableLabel: "1BV13-202" }),
+	]);
+	expect(result.matched.map((item) => item.cableId)).toEqual(["cable-1"]);
+	expect(result.rowErrors.map((item) => item.rowIndex)).toEqual([5, 6, 7]);
+	const numberOnly = matchParsedTaskCables(
+		[
+			taskCable({
+				cableNumber: "1.0002",
+				cableLabel: "",
+				cableJournal: "",
+				mounted: true,
+			}),
+		],
+		[baseCable({ cableNumber: "1.0002" })]
+	);
+	expect(numberOnly.matched.map((item) => item.cableId)).toEqual(["cable-1"]);
 });

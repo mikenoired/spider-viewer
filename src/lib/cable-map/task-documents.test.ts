@@ -62,3 +62,8 @@ it("recognizes standalone completion pluses but not arithmetic or dates", () => 
 	expect(rows.map((row) => row.completed)).toEqual([true, false, false, false]);
 	expect(documentCableRowsSchema.parse([{ page: 1, cableLabel: "1HX98K176" }])[0]?.completed).toBe(false);
 });
+
+it("does not extract a cable marking from the middle of a longer OCR token", () => {
+	const rows = extractDocumentCableRows("01HX98K176\nA1HX98K177\n(1HX48-01)", 1);
+	expect(rows.map((row) => row.cableLabel)).toEqual(["1HX48-01"]);
+});

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import * as Xlsx from "xlsx";
 
 import type { AuthSession, UserDepartment } from "@/lib/auth/shared";
@@ -8,6 +8,8 @@ import { getDb } from "@/lib/db";
 import {
 	cableListItems,
 	cables,
+	importedCableRows,
+	importSnapshots,
 	notifications,
 	priorityRoomLists,
 	remarkCableItems,
@@ -16,6 +18,7 @@ import {
 	taskEvents,
 	users,
 } from "@/lib/db/schema";
+import { readImportComment } from "@/lib/import-comment";
 import { archiveUpload } from "@/lib/uploads.server";
 
 import {
@@ -40,9 +43,10 @@ import {
 	linkTaskDocument,
 } from "./task-attachments.server";
 import {
-	assertTaskDocumentStage,
 	documentCableRowsSchema,
-	getTaskDocumentStage,
+	type DocumentRowError,
+	getAllowedImportStages,
+	getTaskDocumentImportStages,
 	isTaskDocument,
 	validateTaskDocument,
 } from "./task-documents";
@@ -72,16 +76,21 @@ type ParsedTaskCable = {
 	fromRoom: string;
 	toRoom: string;
 	progress: number | null;
+	mounted?: boolean;
+	identityAmbiguous?: boolean;
+	markIssue?: string;
+	unlocatedMark?: boolean;
 };
 
 type TaskCableHeaderProfile = {
 	rowIndex: number;
-	cableIndex: number;
+	cableIndex: number | null;
 	journalIndex: number | null;
 	numberIndex: number | null;
 	fromIndex: number | null;
 	toIndex: number | null;
 	progressIndex: number | null;
+	completionColumn: boolean;
 };
 
 function normalize(value: unknown) {
@@ -134,6 +143,7 @@ function isJournalHeader(header: string) {
 function isNumberHeader(header: string) {
 	return (
 		header === "номер" ||
+		header === "№ кабеля" ||
 		header.includes("№ нит") ||
 		header.includes("номер каб") ||
 		header.includes("номер нит") ||
@@ -165,18 +175,27 @@ function isProgressHeader(header: string) {
 
 function getTaskCableHeaderProfile(row: unknown[], rowIndex: number): TaskCableHeaderProfile | null {
 	const headers = row.map(normalizeHeader);
-	const cableIndex = getColumnIndex(headers, isCableLabelHeader);
+	const completionColumn = /отметка.*выполн/u.test(headers[0] ?? "");
+	const cableIndex = getPreferredColumnIndex(headers, [
+		isCableLabelHeader,
+		(header) => completionColumn && /^(марка кабеля|ккс|ккс код)$/u.test(header),
+	]);
 
-	if (cableIndex === null) return null;
+	const numberIndex = getColumnIndex(headers, isNumberHeader);
+	if (cableIndex === null && (!completionColumn || numberIndex === null)) return null;
 
 	const profile = {
 		rowIndex,
 		cableIndex,
-		journalIndex: getColumnIndex(headers, isJournalHeader),
-		numberIndex: getColumnIndex(headers, isNumberHeader),
+		journalIndex: getPreferredColumnIndex(headers, [
+			isJournalHeader,
+			(header) => completionColumn && header === "наименование",
+		]),
+		numberIndex,
 		fromIndex: getPreferredColumnIndex(headers, [isFromRoomHeader, isFromHeader]),
 		toIndex: getPreferredColumnIndex(headers, [isToRoomHeader, isToHeader]),
 		progressIndex: getColumnIndex(headers, isProgressHeader),
+		completionColumn,
 	} satisfies TaskCableHeaderProfile;
 
 	if (
@@ -211,13 +230,19 @@ function parseProgress(value: unknown) {
 
 function createParsedTaskCable(row: unknown[], rowIndex: number, profile: TaskCableHeaderProfile) {
 	const values = row.map(normalize);
-	const cableLabel = values[profile.cableIndex] ?? "";
+	const cableLabel = profile.cableIndex === null ? "" : (values[profile.cableIndex] ?? "");
 	const cableJournal = profile.journalIndex === null ? "" : (values[profile.journalIndex] ?? "");
 	const cableNumber = profile.numberIndex === null ? "" : (values[profile.numberIndex] ?? "");
 	const fromRoom = profile.fromIndex === null ? "" : (values[profile.fromIndex] ?? "");
 	const toRoom = profile.toIndex === null ? "" : (values[profile.toIndex] ?? "");
 
-	if (!cableLabel && !cableJournal && !cableNumber) return null;
+	const value = profile.completionColumn ? (values[0] ?? "") : "";
+	const mounted = /^[+＋]$/u.test(value);
+	const markIssue =
+		value && !mounted && !/^[-–—]$/u.test(value)
+			? "Значение в первом столбце не распознано как плюс"
+			: undefined;
+	if (!cableLabel && !cableJournal && !cableNumber && !mounted && !markIssue) return null;
 
 	return {
 		rowIndex,
@@ -226,12 +251,19 @@ function createParsedTaskCable(row: unknown[], rowIndex: number, profile: TaskCa
 		cableNumber,
 		fromRoom,
 		toRoom,
-		progress: profile.progressIndex === null ? null : parseProgress(values[profile.progressIndex]),
+		progress:
+			profile.completionColumn || profile.progressIndex === null
+				? null
+				: parseProgress(values[profile.progressIndex]),
+		...(profile.completionColumn ? { mounted, markIssue } : {}),
 	} satisfies ParsedTaskCable;
 }
 
 function addParsedTaskCable(unique: Map<string, ParsedTaskCable>, item: ParsedTaskCable) {
-	const key = getCableExternalKey(item);
+	const key =
+		item.mounted !== undefined
+			? JSON.stringify([item.sheetName, item.rowIndex, item.cableLabel, item.cableNumber])
+			: getCableExternalKey(item);
 	const existing = unique.get(key);
 
 	if (!existing || (existing.progress === null && item.progress !== null)) {
@@ -239,7 +271,7 @@ function addParsedTaskCable(unique: Map<string, ParsedTaskCable>, item: ParsedTa
 	}
 }
 
-function parseTaskCableSheetRows(rows: unknown[][], unique: Map<string, ParsedTaskCable>) {
+function parseTaskCableSheetRows(rows: unknown[][], unique: Map<string, ParsedTaskCable>, topOffset: number) {
 	const profiles = findHeaderProfiles(rows);
 
 	for (const [index, profile] of profiles.entries()) {
@@ -247,7 +279,7 @@ function parseTaskCableSheetRows(rows: unknown[][], unique: Map<string, ParsedTa
 		const dataRows = rows.slice(profile.rowIndex + 1, nextHeaderRowIndex);
 
 		for (const [offset, row] of dataRows.entries()) {
-			const item = createParsedTaskCable(row, profile.rowIndex + offset + 2, profile);
+			const item = createParsedTaskCable(row, topOffset + profile.rowIndex + offset + 2, profile);
 
 			if (item) addParsedTaskCable(unique, item);
 		}
@@ -293,7 +325,7 @@ export function parseTaskCableWorkbook(fileName: string, buffer: Buffer) {
 			continue;
 		}
 		const sheetCables = new Map<string, ParsedTaskCable>();
-		parseTaskCableSheetRows(rows, sheetCables);
+		parseTaskCableSheetRows(rows, sheetCables, Xlsx.utils.decode_range(sheet["!ref"] ?? "A1").s.r);
 		for (const item of sheetCables.values()) addParsedTaskCable(unique, { ...item, sheetName });
 	}
 
@@ -328,8 +360,15 @@ export function matchParsedTaskCables(
 ) {
 	const cablesByKey = new Map<string, TaskBaseCable[]>();
 	const cablesByLabel = new Map<string, TaskBaseCable[]>();
+	const cablesByNumber = new Map<string, TaskBaseCable[]>();
 
 	for (const cable of baseCables) {
+		const number = normalizeCableIdentityPart(cable.cableNumber);
+		if (number) {
+			const items = cablesByNumber.get(number) ?? [];
+			items.push(cable);
+			cablesByNumber.set(number, items);
+		}
 		for (const key of new Set([cable.externalKey, getCableExternalKey(cable)])) {
 			const items = cablesByKey.get(key) ?? [];
 			items.push(cable);
@@ -349,6 +388,8 @@ export function matchParsedTaskCables(
 	const ambiguous: string[] = [];
 	const documentReview: Array<{ rowIndex: number; suggestedLabel: string | null }> | undefined =
 		reviewDocument ? [] : undefined;
+	const rowErrors: DocumentRowError[] = [];
+	const seenStrict = new Set<string>();
 	const warnings: Array<{
 		rowIndex: number;
 		sheetName?: string;
@@ -359,10 +400,67 @@ export function matchParsedTaskCables(
 		differences: Array<{ field: string; source: string; matched: string }>;
 	}> = [];
 
-	for (const parsedCable of parsed) {
+	for (const [sourceIndex, parsedCable] of parsed.entries()) {
+		if (parsedCable.markIssue) {
+			rowErrors.push({
+				rowIndex: parsedCable.unlocatedMark ? null : parsedCable.rowIndex,
+				sheetName: parsedCable.sheetName,
+				reason: parsedCable.markIssue,
+				kind: "mark",
+			});
+			if (parsedCable.unlocatedMark) continue;
+		}
 		const exact = cablesByKey.get(getCableExternalKey(parsedCable)) ?? [];
 		const labelMatches = cablesByLabel.get(normalizeCableIdentityPart(parsedCable.cableLabel)) ?? [];
-		const candidates = exact.length ? exact : labelMatches;
+		const strict = reviewDocument || parsedCable.mounted !== undefined;
+		const number = normalizeCableIdentityPart(parsedCable.cableNumber);
+		const numericMatches = cablesByNumber.get(number) ?? [];
+		const journal = normalizeCableIdentityPart(parsedCable.cableJournal);
+		const label = normalizeCableIdentityPart(parsedCable.cableLabel);
+		const candidates = strict
+			? (label ? labelMatches : numericMatches).filter(
+					(cable) =>
+						(!number || normalizeCableIdentityPart(cable.cableNumber) === number) &&
+						(!journal || normalizeCableIdentityPart(cable.cableJournal) === journal)
+				)
+			: exact.length
+				? exact
+				: labelMatches;
+		if (
+			strict &&
+			(parsedCable.identityAmbiguous || candidates.length !== 1 || seenStrict.has(candidates[0]!.id))
+		) {
+			const duplicate = !parsedCable.identityAmbiguous && candidates.length === 1;
+			const isAmbiguous = parsedCable.identityAmbiguous || candidates.length > 1 || duplicate;
+			const reason = parsedCable.identityAmbiguous
+				? "В строке найдено несколько идентификаторов"
+				: duplicate
+					? "Повтор кабеля"
+					: candidates.length > 1
+						? "Неоднозначный ККС или номер"
+						: !label && !number
+							? "ККС и номер не распознаны"
+							: labelMatches.length && numericMatches.length
+								? "ККС и номер относятся к разным кабелям"
+								: "ККС или номер не совпадает с базой";
+			rowErrors.push({
+				rowIndex: parsedCable.rowIndex,
+				sheetName: parsedCable.sheetName,
+				reason,
+				kind: "identity",
+			});
+			(isAmbiguous ? ambiguous : missing).push(parsedCable.cableLabel || parsedCable.cableNumber || reason);
+			if (documentReview) {
+				const shortened = parsedCable.cableLabel.startsWith("1") ? parsedCable.cableLabel.slice(1) : "";
+				const suggestion =
+					!isAmbiguous && shortened && cablesByLabel.get(normalizeCableIdentityPart(shortened))?.length === 1
+						? shortened
+						: null;
+				documentReview.push({ rowIndex: sourceIndex + 1, suggestedLabel: suggestion });
+			}
+			continue;
+		}
+		if (strict) seenStrict.add(candidates[0]!.id);
 		const roomMatches = candidates.filter((cable) =>
 			(["fromRoom", "toRoom"] as const).every(
 				(field) =>
@@ -415,20 +513,10 @@ export function matchParsedTaskCables(
 			(isAmbiguous ? ambiguous : missing).push(
 				parsedCable.cableLabel || parsedCable.cableJournal || parsedCable.cableNumber
 			);
-			if (documentReview) {
-				let suggestedLabel = null;
-				if (!isAmbiguous && parsedCable.cableLabel.startsWith("1")) {
-					const shortened = parsedCable.cableLabel.slice(1);
-					if (cablesByLabel.get(normalizeCableIdentityPart(shortened))?.length === 1) {
-						suggestedLabel = shortened;
-					}
-				}
-				documentReview.push({ rowIndex: parsedCable.rowIndex, suggestedLabel });
-			}
 		}
 	}
 
-	return { matched, missing, ambiguous, warnings, documentReview, baseCount: baseCables.length };
+	return { matched, missing, ambiguous, warnings, documentReview, rowErrors, baseCount: baseCables.length };
 }
 
 async function analyzeParsedTaskCables(parsed: ParsedTaskCable[], reviewDocument = false) {
@@ -463,19 +551,21 @@ export function createImportableTaskMatches(matched: Array<{ parsed: ParsedTaskC
 	};
 }
 
-export function getAllowedImportStages(session: AuthSession): PriorityListKanbanStatus[] {
-	if (session.role === "super-admin")
-		return ["formed", "in_progress", "curator_review", "adjustment", "done"];
-	if (session.department === "tai") return ["formed", "curator_review"];
-	if (session.department === "commissioning") return ["adjustment"];
-	return [];
+function getTaskUploadStages(
+	session: AuthSession,
+	scan: boolean,
+	parsed: ParsedTaskCable[]
+): PriorityListKanbanStatus[] {
+	return scan || parsed.some((row) => row.mounted !== undefined)
+		? getTaskDocumentImportStages(session)
+		: getAllowedImportStages(session);
 }
 
 async function readTaskListUpload(formData: FormData, session: AuthSession) {
 	const file = formData.get("file");
 	if (file instanceof File && isTaskDocument(file)) {
-		const stage = getTaskDocumentStage(session);
-		if (!stage) throw new Error("Для вашего подразделения загрузка PDF/сканов не разрешена.");
+		if (!getTaskDocumentImportStages(session).length)
+			throw new Error("Для вашего подразделения загрузка PDF/сканов не разрешена.");
 		const { fileType } = await validateTaskDocument(file);
 		const input = formData.get("reviewedRows");
 		if (typeof input !== "string" || input.length > 4_000_000)
@@ -485,14 +575,18 @@ async function readTaskListUpload(formData: FormData, session: AuthSession) {
 			throw new Error("Подтвердите от 1 до 5000 строк документа.");
 		const reviewedRows = documentCableRowsSchema.parse(rawRows);
 		const parsed: ParsedTaskCable[] = reviewedRows.map((row, index) => ({
-			rowIndex: index + 1,
+			rowIndex: row.sourceRow ?? index + 1,
 			sheetName: `Страница ${row.page}`,
 			cableLabel: row.cableLabel,
 			cableNumber: row.cableNumber,
 			cableJournal: "",
 			fromRoom: row.fromRoom,
 			toRoom: row.toRoom,
-			progress: row.completed ? 100 : null,
+			progress: null,
+			mounted: row.completed && !row.markIssue,
+			markIssue: row.markIssue,
+			unlocatedMark: Boolean(row.markIssue && !row.sourceRow && !row.cableLabel && !row.cableNumber),
+			identityAmbiguous: row.identityAmbiguous,
 		}));
 		return {
 			file,
@@ -511,12 +605,13 @@ async function readTaskListUpload(formData: FormData, session: AuthSession) {
 
 export async function analyzeCableTaskListFromFormData(formData: FormData, session: AuthSession) {
 	const { file, parsed, skippedSheets, scan } = await readTaskListUpload(formData, session);
+	const stages = getTaskUploadStages(session, scan, parsed);
 	const result = await analyzeParsedTaskCables(parsed, scan);
 	const importable = createImportableTaskMatches(result.matched);
 
 	return {
 		fileName: file.name,
-		totalCount: parsed.length,
+		totalCount: parsed.filter((row) => !row.unlocatedMark).length,
 		matchedCount: importable.matches.length,
 		missing: result.missing.slice(0, 100),
 		ambiguous: [
@@ -524,10 +619,11 @@ export async function analyzeCableTaskListFromFormData(formData: FormData, sessi
 			...Array.from({ length: importable.duplicateCount }, () => "Дубль найденного кабеля"),
 		].slice(0, 100),
 		documentReview: result.documentReview ?? [],
+		rowErrors: result.rowErrors,
 		baseCount: result.baseCount,
 		warnings: result.warnings,
 		skippedSheets,
-		allowedStages: scan ? [getTaskDocumentStage(session)!] : getAllowedImportStages(session),
+		allowedStages: stages,
 	};
 }
 
@@ -575,21 +671,44 @@ async function addTaskEvent(
 	return event;
 }
 
+type TaskImportTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+export async function insertTaskImportComment(
+	tx: TaskImportTransaction,
+	listId: string,
+	userId: string,
+	content: string
+) {
+	if (!content) return;
+	const [existing] = await tx
+		.select({ id: taskComments.id })
+		.from(taskComments)
+		.where(
+			and(
+				eq(taskComments.listId, listId),
+				eq(taskComments.createdByUserId, userId),
+				eq(taskComments.content, content)
+			)
+		)
+		.limit(1);
+	if (!existing) await tx.insert(taskComments).values({ listId, createdByUserId: userId, content });
+}
+
 export async function importCableTaskListFromFormData(formData: FormData, session: AuthSession) {
 	const { file, fileType, buffer, parsed, scan, reviewedRows } = await readTaskListUpload(formData, session);
 	const stage = String(formData.get("stage") ?? "formed") as PriorityListKanbanStatus;
+	const comment = readImportComment(formData);
 	const title = normalize(formData.get("title")) || file.name;
 	const priority = normalize(formData.get("priority")) || "normal";
 	const deadline = normalize(formData.get("deadline")) || null;
 	if (!["high", "normal", "low"].includes(priority)) throw new Error("Неизвестный приоритет списка.");
 	if (title.length > 240) throw new Error("Название списка не должно быть длиннее 240 символов.");
 
-	if (scan) assertTaskDocumentStage(session, stage);
-	if (!scan && !getAllowedImportStages(session).includes(stage)) {
+	if (!getTaskUploadStages(session, scan, parsed).includes(stage)) {
 		throw new Error("У вашей роли нет права добавить список в выбранный этап.");
 	}
 
-	const result = await analyzeParsedTaskCables(parsed);
+	const result = await analyzeParsedTaskCables(parsed, scan);
 	const importable = createImportableTaskMatches(result.matched);
 	const ambiguousCount = result.ambiguous.length + importable.duplicateCount;
 
@@ -602,17 +721,27 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 		.digest("hex");
 	const db = getDb();
 	const [existing] = await db
-		.select({ id: priorityRoomLists.id, status: priorityRoomLists.status })
+		.select({ id: priorityRoomLists.id })
 		.from(priorityRoomLists)
 		.where(eq(priorityRoomLists.sourceChecksum, checksum))
 		.limit(1);
 
-	if (scan && existing) assertTaskDocumentStage(session, existing.status);
 	if (!scan) await archiveUpload(file, session.id, "kanban-list");
 	if (existing) {
 		if (scan) {
 			formData.set("listId", existing.id);
-			await addTaskAttachment(formData, session);
+			await addTaskAttachment(formData, session, { checksum, stage, comment });
+		} else if (comment) {
+			await db.transaction(async (tx) => {
+				const [target] = await tx
+					.select({ status: priorityRoomLists.status })
+					.from(priorityRoomLists)
+					.where(eq(priorityRoomLists.id, existing.id))
+					.for("update");
+				if (target?.status !== stage)
+					throw new Error("Выберите текущий столбец карточки исходного файла для сохранения комментария.");
+				await insertTaskImportComment(tx, existing.id, session.id, comment);
+			});
 		}
 		return {
 			id: existing.id,
@@ -631,11 +760,10 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 		if (scan) {
 			await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${checksum}))`);
 			const [same] = await tx
-				.select({ id: priorityRoomLists.id, status: priorityRoomLists.status })
+				.select({ id: priorityRoomLists.id })
 				.from(priorityRoomLists)
 				.where(eq(priorityRoomLists.sourceChecksum, checksum));
 			if (same) {
-				assertTaskDocumentStage(session, same.status);
 				reused = true;
 				return [same];
 			}
@@ -657,8 +785,9 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 				senderDepartment: session.department,
 				recipientDepartment,
 				status: stage,
-				responsibleUserId: scan && stage === "in_progress" ? session.id : null,
-				acceptedAt: scan && stage === "in_progress" ? now : null,
+				responsibleUserId:
+					stage === "in_progress" && (scan || session.department === "skm") ? session.id : null,
+				acceptedAt: stage === "in_progress" && (scan || session.department === "skm") ? now : null,
 				statusUpdatedByUserId: session.id,
 				statusUpdatedAt: now,
 				importedByUserId: session.id,
@@ -677,13 +806,13 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 				payload: { uploadId: attachment.uploadId, fileName: attachment.fileName },
 			});
 		}
-		if (reviewedRows)
+		if (reviewedRows || parsed.some((row) => row.mounted !== undefined))
 			await tx.insert(taskEvents).values({
 				listId: created.id,
 				actorUserId: session.id,
 				eventType: "document_reviewed",
-				message: `${session.login} проверил распознанные строки (${reviewedRows.length}). Выполнены отмеченные при проверке позиции.`,
-				payload: { rows: reviewedRows },
+				message: `${session.login} проверил распознанные строки (${parsed.length}). Выполнены отмеченные при проверке позиции.`,
+				payload: { recognized: importable.matches.length, rowErrors: result.rowErrors },
 			});
 
 		for (let start = 0; start < importable.matches.length; start += 500) {
@@ -693,9 +822,7 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 					cableId,
 					sourceRowIndex: item.rowIndex,
 					importedProgress: item.progress,
-					...(scan && item.progress === 100
-						? { isCompleted: true, completedAt: now, completedByUserId: session.id }
-						: {}),
+					...(item.mounted ? { isCompleted: true, completedAt: now, completedByUserId: session.id } : {}),
 					createdAt: now,
 				}))
 			);
@@ -725,12 +852,14 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 			createdAt: now,
 		});
 
+		await insertTaskImportComment(tx, created.id, session.id, comment);
+
 		return [created];
 	});
 
 	if (scan && reused) {
 		formData.set("listId", list.id);
-		await addTaskAttachment(formData, session);
+		await addTaskAttachment(formData, session, { checksum, stage, comment });
 	}
 	await addDepartmentNotifications(
 		recipientDepartment,
@@ -804,14 +933,6 @@ export async function transitionKanbanTask(input: TransitionKanbanTaskInput, ses
 	) {
 		throw new Error("Отметить выполненной может только назначенный исполнитель.");
 	}
-	if (input.action === "complete" && session.role !== "super-admin") {
-		const [pendingItem] = await db
-			.select({ id: cableListItems.id })
-			.from(cableListItems)
-			.where(and(eq(cableListItems.listId, list.id), eq(cableListItems.isCompleted, false)))
-			.limit(1);
-		if (pendingItem) throw new Error("Сначала отметьте выполненными все позиции списка.");
-	}
 
 	const target = transitionTarget(input, list.status);
 	if (target.status === list.status && input.action === "move") return { id: list.id, status: list.status };
@@ -827,12 +948,101 @@ export async function transitionKanbanTask(input: TransitionKanbanTaskInput, ses
 		...(input.action === "confirm" ? { verifiedAt: now } : {}),
 	};
 	const { updated, event } = await db.transaction(async (tx) => {
+		if (input.action === "complete") {
+			const [locked] = await tx
+				.select()
+				.from(priorityRoomLists)
+				.where(eq(priorityRoomLists.id, list.id))
+				.for("update");
+			if (!locked || locked.status !== list.status || locked.responsibleUserId !== list.responsibleUserId) {
+				throw new Error("Карточка уже изменена. Обновите доску и повторите действие.");
+			}
+			const items = await tx.select().from(cableListItems).where(eq(cableListItems.listId, list.id));
+			const mounted = items.filter((item) => item.isCompleted);
+			if (!mounted.length) throw new Error("Отметьте хотя бы один смонтированный кабель.");
+			if (mounted.length < items.length) {
+				const [{ childCount }] = await tx
+					.select({ childCount: sql<number>`count(*)::int` })
+					.from(priorityRoomLists)
+					.where(eq(priorityRoomLists.parentListId, list.id));
+				const [child] = await tx
+					.insert(priorityRoomLists)
+					.values({
+						parentListId: list.id,
+						taskCode: `${locked.taskCode || locked.id.slice(0, 8)}.${childCount + 2}`,
+						snapshotId: locked.snapshotId,
+						title: locked.title,
+						authorName: session.login,
+						fileName: locked.fileName,
+						fileType: locked.fileType,
+						priority: locked.priority,
+						deadline: locked.deadline,
+						roomCount: mounted.length,
+						status: "curator_review",
+						senderDepartment: "skm",
+						recipientDepartment: "tai",
+						importedByUserId: session.id,
+						responsibleUserId: locked.responsibleUserId,
+						statusUpdatedByUserId: session.id,
+						statusUpdatedAt: now,
+						completedAt: now,
+					})
+					.returning({ id: priorityRoomLists.id, status: priorityRoomLists.status });
+				for (let start = 0; start < mounted.length; start += 500) {
+					await tx
+						.update(cableListItems)
+						.set({ listId: child.id })
+						.where(
+							inArray(
+								cableListItems.id,
+								mounted.slice(start, start + 500).map((item) => item.id)
+							)
+						);
+				}
+				await tx
+					.update(priorityRoomLists)
+					.set({ roomCount: items.length - mounted.length, updatedAt: now })
+					.where(eq(priorityRoomLists.id, list.id));
+				const [event] = await tx
+					.insert(taskEvents)
+					.values([
+						{
+							listId: child.id,
+							eventType: "mounted_handoff",
+							message: `${session.login} передал ${mounted.length} смонтированных кабелей куратору.`,
+							actorUserId: session.id,
+							payload: { parentId: list.id },
+						},
+						{
+							listId: list.id,
+							eventType: "mounted_handoff",
+							message: `${session.login} передал смонтированную часть куратору.`,
+							actorUserId: session.id,
+							payload: { childId: child.id },
+						},
+					])
+					.returning({ id: taskEvents.id });
+				return { updated: child, event };
+			}
+		}
 		const [updated] = await tx
 			.update(priorityRoomLists)
 			.set(updateValues)
 			.where(and(eq(priorityRoomLists.id, list.id), eq(priorityRoomLists.status, list.status)))
 			.returning({ id: priorityRoomLists.id, status: priorityRoomLists.status });
 		if (!updated) throw new Error("Карточка уже изменена. Обновите доску и повторите действие.");
+		if (input.action === "confirm") {
+			const mounted = await tx
+				.select({ cableId: cableListItems.cableId })
+				.from(cableListItems)
+				.where(and(eq(cableListItems.listId, list.id), eq(cableListItems.isCompleted, true)));
+			await markAcceptedCables(
+				tx,
+				mounted.map((item) => item.cableId),
+				session.id,
+				now
+			);
+		}
 		const [event] = await tx
 			.insert(taskEvents)
 			.values({
@@ -847,48 +1057,71 @@ export async function transitionKanbanTask(input: TransitionKanbanTaskInput, ses
 	});
 	await addDepartmentNotifications(
 		target.department,
-		list.id,
+		updated.id,
 		"task_status_changed",
 		`Список «${list.fileName}» переведён в этап «${stageTitles[target.status]}».`,
 		`task-event:${event?.id ?? `${list.id}:${target.status}`}`,
 		session.id
 	);
+	if (input.action === "complete") {
+		await addDepartmentNotifications(
+			"curator",
+			updated.id,
+			"task_status_changed",
+			`Смонтированные кабели списка «${list.fileName}» ждут проверки.`,
+			`mounted:${event?.id ?? updated.id}`,
+			session.id
+		);
+	}
 	return updated;
 }
 
-export async function updateTaskItemCompletion(input: UpdateTaskItemCompletionInput, session: AuthSession) {
-	const db = getDb();
-	const [list] = await db
-		.select({ status: priorityRoomLists.status, responsibleUserId: priorityRoomLists.responsibleUserId })
-		.from(priorityRoomLists)
-		.where(eq(priorityRoomLists.id, input.listId))
-		.limit(1);
-	if (!list) throw new Error("Карточка Kanban не найдена.");
-	if (
-		session.role !== "super-admin" &&
-		(list.status !== "in_progress" || session.department !== "skm" || list.responsibleUserId !== session.id)
-	) {
-		throw new Error("Изменять позиции может только назначенный исполнитель СКМ.");
+type TaskTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+async function markAcceptedCables(tx: TaskTransaction, ids: string[], userId: string, now: Date) {
+	const ordered = [...new Set(ids)].sort();
+	for (let start = 0; start < ordered.length; start += 500) {
+		await tx
+			.update(cables)
+			.set({ progress: 100, progressUpdatedByUserId: userId, progressUpdatedAt: now, updatedAt: now })
+			.where(inArray(cables.id, ordered.slice(start, start + 500)));
 	}
-	const now = new Date();
-	const [updated] = await db
-		.update(cableListItems)
-		.set({
-			isCompleted: input.isCompleted,
-			completedAt: input.isCompleted ? now : null,
-			completedByUserId: input.isCompleted ? session.id : null,
-		})
-		.where(and(eq(cableListItems.listId, input.listId), eq(cableListItems.cableId, input.cableId)))
-		.returning({ id: cableListItems.id });
-	if (!updated) throw new Error("Позиция не входит в этот список.");
-	await addTaskEvent(
-		input.listId,
-		"item_completion",
-		`${session.login} ${input.isCompleted ? "отметил выполненной" : "снял выполнение с"} позиции.`,
-		session.id,
-		{ cableId: input.cableId, isCompleted: input.isCompleted }
-	);
-	return updated;
+}
+
+export async function updateTaskItemCompletion(input: UpdateTaskItemCompletionInput, session: AuthSession) {
+	return getDb().transaction(async (db) => {
+		const [list] = await db
+			.select({ status: priorityRoomLists.status, responsibleUserId: priorityRoomLists.responsibleUserId })
+			.from(priorityRoomLists)
+			.where(eq(priorityRoomLists.id, input.listId))
+			.for("update");
+		if (!list) throw new Error("Карточка Kanban не найдена.");
+		if (
+			session.role !== "super-admin" &&
+			(list.status !== "in_progress" || session.department !== "skm" || list.responsibleUserId !== session.id)
+		) {
+			throw new Error("Изменять позиции может только назначенный исполнитель СКМ.");
+		}
+		const now = new Date();
+		const [updated] = await db
+			.update(cableListItems)
+			.set({
+				isCompleted: input.isCompleted,
+				completedAt: input.isCompleted ? now : null,
+				completedByUserId: input.isCompleted ? session.id : null,
+			})
+			.where(and(eq(cableListItems.listId, input.listId), eq(cableListItems.cableId, input.cableId)))
+			.returning({ id: cableListItems.id });
+		if (!updated) throw new Error("Позиция не входит в этот список.");
+		await db.insert(taskEvents).values({
+			listId: input.listId,
+			eventType: "item_completion",
+			actorUserId: session.id,
+			message: `${session.login} ${input.isCompleted ? "отметил выполненной" : "снял выполнение с"} позиции.`,
+			payload: { cableId: input.cableId, isCompleted: input.isCompleted },
+		});
+		return updated;
+	});
 }
 
 export async function splitKanbanTask(input: SplitKanbanTaskInput, session: AuthSession) {
@@ -916,6 +1149,18 @@ export async function splitKanbanTask(input: SplitKanbanTaskInput, session: Auth
 	}
 	const now = new Date();
 	const [child] = await db.transaction(async (tx) => {
+		const [locked] = await tx
+			.select({ status: priorityRoomLists.status })
+			.from(priorityRoomLists)
+			.where(eq(priorityRoomLists.id, list.id))
+			.for("update");
+		if (locked?.status !== list.status) throw new Error("Карточка уже изменена.");
+		await markAcceptedCables(
+			tx,
+			accepted.filter((item) => item.isCompleted).map((item) => item.cableId),
+			session.id,
+			now
+		);
 		const [{ childCount }] = await tx
 			.select({ childCount: sql<number>`count(*)::int` })
 			.from(priorityRoomLists)
@@ -1245,7 +1490,7 @@ export async function seedKanbanDemo(session: AuthSession) {
 	return { created: 3, message: "Созданы три демонстрационных списка по 20 позиций." };
 }
 
-export async function getKanbanTaskData(listId: string) {
+export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 	const db = getDb();
 	const [list] = await db.select().from(priorityRoomLists).where(eq(priorityRoomLists.id, listId)).limit(1);
 	if (!list) throw new Error("Карточка Kanban не найдена.");
@@ -1258,6 +1503,7 @@ export async function getKanbanTaskData(listId: string) {
 				cableLabel: cables.cableLabel,
 				cableJournal: cables.cableJournal,
 				cableNumber: cables.cableNumber,
+				fromRoom: cables.fromRoom,
 				progress: cables.progress,
 				importedProgress: cableListItems.importedProgress,
 				isCompleted: cableListItems.isCompleted,
@@ -1278,20 +1524,22 @@ export async function getKanbanTaskData(listId: string) {
 			.innerJoin(users, eq(users.id, taskComments.createdByUserId))
 			.where(eq(taskComments.listId, listId))
 			.orderBy(asc(taskComments.createdAt)),
-		db
-			.select({
-				id: taskEvents.id,
-				eventType: taskEvents.eventType,
-				message: taskEvents.message,
-				payload: taskEvents.payload,
-				revertedAt: taskEvents.revertedAt,
-				createdAt: taskEvents.createdAt,
-				login: users.login,
-			})
-			.from(taskEvents)
-			.leftJoin(users, eq(users.id, taskEvents.actorUserId))
-			.where(eq(taskEvents.listId, listId))
-			.orderBy(asc(taskEvents.createdAt)),
+		session?.role === "super-admin"
+			? db
+					.select({
+						id: taskEvents.id,
+						eventType: taskEvents.eventType,
+						message: taskEvents.message,
+						payload: taskEvents.payload,
+						revertedAt: taskEvents.revertedAt,
+						createdAt: taskEvents.createdAt,
+						login: users.login,
+					})
+					.from(taskEvents)
+					.leftJoin(users, eq(users.id, taskEvents.actorUserId))
+					.where(eq(taskEvents.listId, listId))
+					.orderBy(asc(taskEvents.createdAt))
+			: Promise.resolve([]),
 		db.select().from(remarks).where(eq(remarks.listId, listId)).orderBy(desc(remarks.createdAt)),
 		db
 			.select({
@@ -1326,10 +1574,58 @@ export async function getKanbanTaskData(listId: string) {
 	for (const linked of linkedCables)
 		cablesByRemark.set(linked.remarkId, [...(cablesByRemark.get(linked.remarkId) ?? []), linked.cableId]);
 
+	const metadata = items.length
+		? await db
+				.select({
+					cableId: importedCableRows.cableId,
+					snapshotId: importSnapshots.id,
+					room: importedCableRows.fromRoom,
+					level: importedCableRows.level,
+					levelOrder: importedCableRows.levelOrder,
+				})
+				.from(importedCableRows)
+				.innerJoin(importSnapshots, eq(importSnapshots.id, importedCableRows.snapshotId))
+				.where(
+					and(
+						inArray(
+							importedCableRows.cableId,
+							items.map((item) => item.cableId)
+						),
+						or(
+							eq(importSnapshots.isActive, true),
+							list.snapshotId ? eq(importSnapshots.id, list.snapshotId) : undefined
+						)
+					)
+				)
+				.orderBy(desc(importSnapshots.createdAt), asc(importedCableRows.sourceRowIndex))
+		: [];
+	const locations = new Map<string, (typeof metadata)[number]>();
+	for (const entry of metadata) {
+		if (!entry.cableId) continue;
+		if (
+			!locations.has(entry.cableId) ||
+			(entry.snapshotId === list.snapshotId && locations.get(entry.cableId)?.snapshotId !== list.snapshotId)
+		) {
+			locations.set(entry.cableId, entry);
+		}
+	}
+
 	return {
 		list,
-		attachments: await getTaskAttachments(listId),
-		items: items.map((item) => ({ ...item, completedAt: item.completedAt?.toISOString() ?? null })),
+		attachments: [
+			...(await getTaskAttachments(listId)),
+			...(list.parentListId ? await getTaskAttachments(list.parentListId) : []),
+		],
+		items: items.map((item) => {
+			const location = locations.get(item.cableId);
+			return {
+				...item,
+				room: location?.room || item.fromRoom,
+				level: location?.level || "",
+				levelOrder: location?.levelOrder ?? Number.MIN_SAFE_INTEGER,
+				completedAt: item.completedAt?.toISOString() ?? null,
+			};
+		}),
 		parent: parent[0] ?? null,
 		children,
 		comments: comments.map((comment) => ({ ...comment, createdAt: comment.createdAt.toISOString() })),

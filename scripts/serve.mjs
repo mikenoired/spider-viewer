@@ -23,6 +23,7 @@ const { default: serverEntry } = await import(entryUrl);
 
 const MIME_TYPES = {
 	".js": "application/javascript",
+	".mjs": "application/javascript",
 	".css": "text/css",
 	".wasm": "application/wasm",
 	".json": "application/json",

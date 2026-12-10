@@ -164,6 +164,8 @@ async function createAndSignInBootstrapSuperAdmin(login: string, password: strin
 	} satisfies AuthSession;
 	const token = await createAuthToken(session);
 
+	const { startAccountAction } = await import("./account-actions.server");
+	await startAccountAction(session, "login", "succeeded");
 	setCookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
 
 	return session;
@@ -267,6 +269,8 @@ export async function loginWithCredentials(input: LoginInput) {
 
 	const token = await createAuthToken(session, user.sessionVersion);
 
+	const { startAccountAction } = await import("./account-actions.server");
+	await startAccountAction(session, "login", "succeeded");
 	setCookie(AUTH_COOKIE_NAME, token, getAuthCookieOptions());
 
 	return session;

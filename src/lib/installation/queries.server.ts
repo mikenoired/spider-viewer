@@ -242,6 +242,13 @@ function createProcessingGroup(
 	];
 }
 
+export async function getActiveInstallationImportSnapshot(): Promise<InstallationSnapshotView | null> {
+	const snapshot = await getActiveInstallationSnapshot(getDb());
+	return snapshot
+		? { ...createSnapshotView(snapshot), importComments: snapshot.summary.importComments }
+		: null;
+}
+
 export async function getActiveInstallationBoardData(): Promise<InstallationBoardData> {
 	const db = getDb();
 	const snapshot = await getActiveInstallationSnapshot(db);

@@ -16,9 +16,16 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { AuthSession } from "@/lib/auth/shared";
 import { departmentLabels } from "@/lib/auth/shared";
+import { useDocumentOcrJob } from "@/lib/cable-map/document-ocr-job";
 import { analyzeCableTaskList, seedKanbanDemo, uploadCableTaskList } from "@/lib/cable-map/functions";
 import type { PriorityListKanbanStatus, TaskPriority } from "@/lib/cable-map/shared";
-import { type DocumentCableRow, getTaskDocumentStage, isTaskDocument } from "@/lib/cable-map/task-documents";
+import {
+	type DocumentCableRow,
+	getTaskDocumentImportStages,
+	getTaskDocumentStage,
+	isTaskDocument,
+} from "@/lib/cable-map/task-documents";
+import { importCommentMaxLength } from "@/lib/import-comment";
 
 import { DocumentRecognition } from "./document-recognition";
 import type { DocumentReviewItem } from "./document-row-review";
@@ -28,7 +35,7 @@ const stageLabels: Record<PriorityListKanbanStatus, string> = {
 	in_progress: "В монтаже",
 	curator_review: "На проверку куратору",
 	adjustment: "Список в наладке",
-	done: "Работы отписаны",
+	done: "Список выполнен",
 };
 
 type Analysis = Awaited<ReturnType<typeof analyzeCableTaskList>>;
@@ -40,15 +47,20 @@ function parseDeadline(value: string, pattern: string) {
 
 export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const router = useRouter();
-	const [file, setFile] = useState<File | null>(null);
+	const ocr = useDocumentOcrJob(session.id);
+	const [selectedFile, setFile] = useState<File | null>(null);
+	const file = selectedFile ?? ocr.job?.file ?? null;
 	const [fileRevision, setFileRevision] = useState(0);
-	const [recognizingDocument, setRecognizingDocument] = useState(false);
+	const [rereadingDocument, setRereadingDocument] = useState(false);
+	const recognizingDocument = Boolean(ocr.job?.running || rereadingDocument);
 	const [reviewedRows, setReviewedRows] = useState<DocumentCableRow[] | null>(null);
 	const scan = Boolean(file && isTaskDocument(file));
+	const canImportScan = getTaskDocumentImportStages(session).length > 0;
 	const [analysis, setAnalysis] = useState<Analysis | null>(null);
 	const [documentReview, setDocumentReview] = useState<DocumentReviewItem[]>([]);
 	const [stage, setStage] = useState<PriorityListKanbanStatus>("formed");
 	const [title, setTitle] = useState("");
+	const [importComment, setImportComment] = useState("");
 	const [priority, setPriority] = useState<TaskPriority>("normal");
 	const [deadline, setDeadline] = useState("");
 	const [deadlineInput, setDeadlineInput] = useState("");
@@ -80,7 +92,12 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 					return row ? [{ row, suggestedLabel }] : [];
 				})
 			);
-			setStage(result.allowedStages[0] ?? "formed");
+			const defaultStage = scan ? getTaskDocumentStage(session) : null;
+			setStage(
+				defaultStage && result.allowedStages.includes(defaultStage)
+					? defaultStage
+					: (result.allowedStages[0] ?? "formed")
+			);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось проанализировать список.");
 		} finally {
@@ -103,6 +120,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			formData.set("stage", stage);
 			formData.set("title", title || file.name);
 			formData.set("priority", priority);
+			if (importComment.trim()) formData.set("importComment", importComment);
 			if (deadline) formData.set("deadline", deadline);
 			const result = await uploadCableTaskList({ data: formData });
 			await router.invalidate();
@@ -114,6 +132,8 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			);
 			setAnalysis(null);
 			setFile(null);
+			setImportComment("");
+			ocr.clear();
 			setDocumentReview([]);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось импортировать список.");
@@ -223,8 +243,10 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							accept=".ods,.xlsx,.xls,.pdf,.png,.jpg,.jpeg"
 							disabled={analyzing || importing || recognizingDocument}
 							onChange={(event) => {
+								ocr.clear();
 								setFileRevision((previous) => previous + 1);
 								setFile(event.target.files?.[0] ?? null);
+								setImportComment("");
 								setAnalysis(null);
 								setReviewedRows(null);
 								setDocumentReview([]);
@@ -242,18 +264,18 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 					<DocumentRecognition
 						key={fileRevision}
 						file={file}
-						ownerId={session.id}
+						ocr={ocr}
 						review={documentReview}
 						onResetReview={() => setDocumentReview([])}
 						disabled={analyzing || importing}
-						onBusyChange={setRecognizingDocument}
+						onBusyChange={setRereadingDocument}
 						onRows={(rows) => {
 							setReviewedRows(rows);
 							setAnalysis(null);
 						}}
 					/>
 				) : null}
-				{scan && !getTaskDocumentStage(session) ? (
+				{scan && !canImportScan ? (
 					<p className="text-sm text-amber-700">Загрузка PDF/сканов для вашего подразделения недоступна.</p>
 				) : null}
 
@@ -270,6 +292,23 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 								<Badge variant="outline">Связи с расхождениями: {analysis.warnings.length}</Badge>
 							) : null}
 						</div>
+						{analysis.rowErrors?.length ? (
+							<details className="rounded border p-2" open>
+								<summary className="cursor-pointer">
+									Ошибки распознавания · {analysis.rowErrors.length}
+								</summary>
+								<ul className="max-h-56 overflow-auto pl-2">
+									{analysis.rowErrors.map((row, index) => (
+										<li key={index}>
+											{row.sheetName ? `${row.sheetName}, ` : ""}
+											{row.rowIndex === null ? "строка не определена" : `строка ${row.rowIndex}`} —{" "}
+											{row.kind === "mark" ? "Плюс" : "ККС / номер"}: {row.reason}
+										</li>
+									))}
+								</ul>
+							</details>
+						) : null}
+
 						{analysis.warnings.length > 0 ? (
 							<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
 								<p className="font-medium">
@@ -321,6 +360,19 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 								) : null}
 							</details>
 						) : null}
+						{analysis.allowedStages.length > 0 && analysis.matchedCount > 0 ? (
+							<Field>
+								<FieldLabel htmlFor="kanban-import-comment">Комментарий к импорту</FieldLabel>
+								<textarea
+									className="min-h-20 rounded-md border bg-background p-2 text-sm"
+									id="kanban-import-comment"
+									maxLength={importCommentMaxLength}
+									disabled={importing}
+									value={importComment}
+									onChange={(event) => setImportComment(event.target.value)}
+								/>
+							</Field>
+						) : null}
 						{analysis.allowedStages.length > 0 ? (
 							<label className="grid gap-1">
 								<span className="text-xs font-medium">Куда добавить загруженный список</span>
@@ -353,7 +405,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							analyzing ||
 							importing ||
 							recognizingDocument ||
-							(scan && (!reviewedRows || !getTaskDocumentStage(session)))
+							(scan && (!reviewedRows || !canImportScan))
 						}>
 						{analyzing ? <LoaderCircleIcon className="animate-spin" /> : <FileSearchIcon />}
 						Анализировать файл

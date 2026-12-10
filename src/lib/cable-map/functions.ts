@@ -87,9 +87,9 @@ export const transitionKanbanTask = createServerFn({ method: "POST" })
 export const getKanbanTaskData = createServerFn({ method: "GET" })
 	.inputValidator((listId: string) => listId)
 	.handler(async ({ data }) => {
-		await requireSession();
+		const session = await requireSession();
 		const { getKanbanTaskData: getData } = await import("./task-workflow.server");
-		return getData(data);
+		return getData(data, session);
 	});
 
 export const createTaskComment = createServerFn({ method: "POST" })

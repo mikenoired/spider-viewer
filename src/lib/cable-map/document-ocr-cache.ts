@@ -1,11 +1,16 @@
-import { type DocumentOcrProgress, type DocumentPageResult, recognizeTaskDocument } from "./document-ocr";
+import {
+	type DocumentEngine,
+	type DocumentOcrProgress,
+	type DocumentPageResult,
+	recognizeTaskDocument,
+} from "./document-ocr";
 import { taskDocumentMaxBytes, validateTaskDocument } from "./task-documents";
 
 const databaseName = "spider-viewer-task-document-ocr";
 const storeName = "results";
 const slot = "latest";
 // Bump whenever OCR preprocessing, recognition, or row extraction changes.
-const ocrAlgorithmVersion = 2;
+const ocrAlgorithmVersion = 5;
 
 type CacheEntry = { key: string; pages: DocumentPageResult[] };
 
@@ -68,7 +73,8 @@ export async function recognizeCachedTaskDocument(
 	onPage: (page: DocumentPageResult) => void,
 	onProgress: DocumentOcrProgress,
 	signal: AbortSignal,
-	rotation: number | null
+	rotation: number | null,
+	engine: DocumentEngine = "paddle"
 ): Promise<boolean> {
 	signal.throwIfAborted();
 	let db: IDBDatabase | undefined;
@@ -85,7 +91,7 @@ export async function recognizeCachedTaskDocument(
 				const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
 					""
 				);
-				key = JSON.stringify([ownerId, hash, ocrAlgorithmVersion, rotation]);
+				key = JSON.stringify([ownerId, hash, ocrAlgorithmVersion, rotation, engine]);
 				cached = await runCacheRequest<CacheEntry | undefined>(db, "readonly", signal, (store) =>
 					store.get(slot)
 				);
@@ -113,13 +119,14 @@ export async function recognizeCachedTaskDocument(
 			file,
 			(page) => {
 				// Snapshot the OCR output before consumers can attach edits or matches.
-				if (page.error !== null) pages = undefined;
+				if (page.error !== null || (engine === "paddle" && page.engine === "tesseract")) pages = undefined;
 				else pages?.push({ ...page, rows: page.rows.map((row) => ({ ...row })) });
 				onPage(page);
 			},
 			onProgress,
 			signal,
-			rotation
+			rotation,
+			engine
 		);
 		signal.throwIfAborted();
 		if (db && key && pages?.length) {

@@ -33,6 +33,7 @@
 		"db:download-backup": "bun ./scripts/download-backup.ts"
 	},
 	"dependencies": {
+		"@paddleocr/paddleocr-js": "0.4.2",
 		"@tailwindcss/vite": "^4.3.3",
 		"@tanstack/react-devtools": "^0.10.13",
 		"@tanstack/react-form": "^1.33.5",
@@ -89,6 +90,9 @@
 		"typescript": "^7.0.2",
 		"vite": "^8.3.4",
 		"vite-tsconfig-paths": "^6.1.1"
+	},
+	"overrides": {
+		"onnxruntime-web": "1.24.3"
 	},
 	"engines": {
 		"bun": ">=1.4.4"

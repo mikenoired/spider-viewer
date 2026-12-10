@@ -61,6 +61,13 @@ export type InstallationProcessingGroupView = {
 	changes: InstallationPendingChangeView[];
 };
 
+export type InstallationImportComment = {
+	content: string;
+	createdAt: string;
+	author: string;
+	fileNames: string[];
+};
+
 export type InstallationSnapshotView = {
 	id: string;
 	fileName: string;
@@ -72,6 +79,7 @@ export type InstallationSnapshotView = {
 	mechanismCount: number;
 	baseMatchedCount: number;
 	baseDoneCount: number;
+	importComments?: InstallationImportComment[];
 	createdAt: string;
 };
 

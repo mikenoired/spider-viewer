@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { userDepartments, userRoles, userStatuses } from "@/lib/auth/shared";
+import type { InstallationImportComment } from "@/lib/installation/shared";
 
 export const userRoleEnum = pgEnum("user_role", userRoles);
 export const userStatusEnum = pgEnum("user_status", userStatuses);
@@ -79,6 +80,19 @@ export const users = pgTable(
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
+
+export const accountActionLogs = pgTable(
+	"account_action_logs",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		accountId: uuid("account_id").notNull(),
+		accountLogin: text("account_login").notNull(),
+		action: text("action").notNull(),
+		outcome: text("outcome").notNull().default("started"),
+		createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+	},
+	(table) => [index("account_action_logs_created_idx").on(table.createdAt, table.id)]
+);
 
 export const uploadedFiles = pgTable("uploaded_files", {
 	id: uuid("id").defaultRandom().primaryKey(),
@@ -343,6 +357,7 @@ export const installationSnapshots = pgTable(
 				mechanismCount?: number;
 				baseMatchedCount?: number;
 				baseDoneCount?: number;
+				importComments?: InstallationImportComment[];
 			}>()
 			.notNull()
 			.default({
