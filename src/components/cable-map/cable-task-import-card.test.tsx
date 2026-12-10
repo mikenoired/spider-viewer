@@ -222,8 +222,12 @@ it("requires completion review and sends corrected flags to the existing card", 
 	});
 	const save = screen.getByRole("button", { name: "Сохранить файл и выполнение" }) as HTMLButtonElement;
 	expect(save.disabled).toBe(true);
+	const engine = screen.getByRole("combobox", { name: "Движок распознавания" }) as HTMLSelectElement;
+	expect(engine.value).toBe("paddle");
+	fireEvent.change(engine, { target: { value: "tesseract" } });
 	fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
 	const completed = (await screen.findByRole("checkbox", { name: "Выполнен, строка 1" })) as HTMLInputElement;
+	expect(recognizeDocument.mock.calls[0]?.[5]).toBe("tesseract");
 	expect(completed.checked).toBe(true);
 	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
 	expect(save.disabled).toBe(false);

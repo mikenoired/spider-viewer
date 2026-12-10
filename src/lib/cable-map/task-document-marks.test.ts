@@ -102,3 +102,18 @@ it("recognizes first-column and legacy margin pluses and flags isolated interior
 	]);
 	expect(rows?.[1]?.markIssue).toBe("Возможный плюс в другой ячейке требует сверки");
 });
+
+it("assigns crosses to whole markings across visually equivalent alphabets", () => {
+	const rows = ["1BX98K176", "1BX98K1760"].map((cableLabel) =>
+		documentCableRowSchema.parse({ page: 1, cableLabel })
+	);
+	const lines = [
+		{ text: "001 1BX98K1760", confidence: 90, boundingBox: { left: 100, top: 90, width: 150, height: 20 } },
+		{ text: "002 1ВХ98К176", confidence: 90, boundingBox: { left: 100, top: 190, width: 150, height: 20 } },
+	];
+	applyMarginPluses(rows, lines, [
+		{ center: 100, height: 21 },
+		{ center: 200, height: 21 },
+	]);
+	expect(rows.map((row) => row.completed)).toEqual([true, true]);
+});
