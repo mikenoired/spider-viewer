@@ -32,7 +32,7 @@ function ProcessingCard({ group, onOpen }: { group: InstallationProcessingGroupV
 		<button
 			type="button"
 			onClick={onOpen}
-			className="rounded-lg border bg-card p-3 text-left wrap-anywhere transition-colors hover:bg-accent/50">
+			className="min-w-0 rounded-lg border bg-card p-3 text-left wrap-anywhere transition-colors hover:bg-accent/50">
 			<div className="text-sm font-medium">{group.name}</div>
 			<div className="mt-2 flex flex-wrap gap-2">
 				<Badge variant="outline">

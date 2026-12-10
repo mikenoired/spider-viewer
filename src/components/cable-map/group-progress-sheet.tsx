@@ -47,6 +47,8 @@ import type { GraphCableView, GraphGroupView } from "@/lib/cable-map/shared";
 import { shaftBucketLabels } from "@/lib/cable-map/shared";
 import { cn } from "@/lib/utils";
 
+import { formatMapRoomLabel } from "./cable-map-view/config";
+
 type DraftCable = GraphCableView;
 
 type DraftRoom = {
@@ -208,7 +210,7 @@ function GroupProgressTrigger({
 		? [...group.primaryRooms, ...group.secondaryRooms]
 		: group.primaryRooms;
 	return (
-		<div className="flex w-full items-center justify-center">
+		<div className="flex h-full w-full items-center justify-center">
 			<button
 				type="button"
 				onClick={onOpen}
@@ -223,7 +225,7 @@ function GroupProgressTrigger({
 				{variant === "map" ? (
 					<div
 						className={cn(
-							"grid grid-cols-2 gap-x-2 gap-y-1 overflow-hidden text-xs font-medium leading-4 text-zinc-700 dark:text-zinc-200",
+							"grid w-full grid-cols-2 items-start gap-x-2 gap-y-1 overflow-hidden text-xs font-medium leading-4 text-zinc-700 dark:text-zinc-200",
 							align === "right" && "text-right"
 						)}>
 						{mapRooms.map((room) => (
@@ -233,15 +235,13 @@ function GroupProgressTrigger({
 								onMouseEnter={() => onHoverRoom?.(room.id)}
 								onMouseLeave={() => onHoverRoom?.(null)}
 								className={cn(
-									"select-none",
+									"min-w-0 wrap-anywhere select-none",
 									highlightedRoomId === room.id &&
 										"ring-2 ring-amber-400 ring-offset-1 ring-offset-background",
 									room.priorityAuthors.length > 0 &&
 										"rounded-md bg-amber-100 px-1.5 py-1 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100"
 								)}>
-								<span className="block">
-									{room.roomName.length > 15 ? `${room.roomName.slice(0, 15)}...` : room.roomName}
-								</span>
+								<span className="block">{formatMapRoomLabel(room.roomName)}</span>
 								{room.priorityAuthors.length > 0 ? (
 									<span className="mt-0.5 block truncate text-[10px] font-medium opacity-80">
 										{room.priorityAuthors.join(", ")}

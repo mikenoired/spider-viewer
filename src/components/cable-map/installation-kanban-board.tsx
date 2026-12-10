@@ -122,7 +122,7 @@ function ListCard({
 	return (
 		<div
 			id={`kanban-task-${list.id}`}
-			className={`rounded-lg border bg-background p-3 shadow-sm ${
+			className={`min-w-0 rounded-lg border bg-background p-3 shadow-sm ${
 				list.priority === "high"
 					? "border-red-400"
 					: list.priority === "low"
@@ -130,13 +130,13 @@ function ListCard({
 						: "border-amber-300"
 			}`}>
 			<div className="flex items-start justify-between gap-2">
-				<div className="min-w-0">
+				<div className="min-w-0 flex-1">
 					<div className="truncate text-sm font-semibold">
 						{list.taskCode ? `${list.taskCode} · ` : ""}
 						{list.title}
 					</div>
 					<div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-						<UserIcon className="size-3.5" />
+						<UserIcon className="size-3.5 shrink-0" />
 						<span className="truncate">Автор: {list.authorName}</span>
 					</div>
 				</div>
@@ -169,7 +169,7 @@ function ListCard({
 						type="button"
 						size="sm"
 						variant="outline"
-						className="h-auto min-h-7 max-w-full py-1 whitespace-normal"
+						className="h-auto min-h-7 max-w-full py-1 wrap-anywhere whitespace-normal"
 						disabled={pending}
 						onClick={() => onTransition(list, item.action, item.status)}>
 						{pending ? <LoaderCircleIcon className="animate-spin" /> : null}
@@ -513,7 +513,7 @@ function TaskDialog({
 									<div
 										key={item.id}
 										className="flex items-start justify-between gap-2 text-sm text-muted-foreground">
-										<span>
+										<span className="min-w-0">
 											{new Date(item.createdAt).toLocaleString("ru-RU")} — {item.message}
 											{item.revertedAt ? " (отменено)" : ""}
 										</span>
@@ -731,7 +731,7 @@ export function InstallationKanbanBoard({
 						{columns.map((column) => (
 							<div
 								key={column.status}
-								className={`flex min-h-72 flex-col rounded-lg border ${column.className}`}>
+								className={`flex min-h-72 min-w-0 flex-col rounded-lg border ${column.className}`}>
 								<div className="border-b p-3">
 									<div className="flex items-start justify-between gap-2 text-sm font-semibold">
 										<span>{column.title}</span>

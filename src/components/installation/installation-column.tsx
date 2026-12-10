@@ -52,7 +52,11 @@ export function InstallationColumn({
 		<section className={cn("flex min-h-0 min-w-0 flex-col gap-3 rounded-lg border p-3", style.className)}>
 			<div className="flex items-center justify-between gap-3">
 				<h2 className={cn("flex items-center gap-2 text-sm font-medium", style.headerClassName)}>
-					<span className={cn("flex size-7 items-center justify-center rounded-md", style.iconClassName)}>
+					<span
+						className={cn(
+							"flex size-7 shrink-0 items-center justify-center rounded-md",
+							style.iconClassName
+						)}>
 						<Icon className="size-5" />
 					</span>
 					{installationColumnLabels[columnId]}
