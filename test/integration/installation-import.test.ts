@@ -13,6 +13,10 @@ import {
 	importInstallationWorkbookFromFormData,
 } from "@/lib/installation/import.server";
 import { importInstallationProgressFromFormData } from "@/lib/installation/progress-import.server";
+import {
+	getActiveInstallationBoardData,
+	getActiveInstallationImportSnapshot,
+} from "@/lib/installation/queries.server";
 import * as uploads from "@/lib/uploads.server";
 
 const testUrl = process.env.APP_TEST_DATABASE_URL;
@@ -73,6 +77,7 @@ describe.skipIf(!testUrl)("installation workbook intake with PostgreSQL", () => 
 			])
 		);
 		initial.append("progressFiles", workbookFile("progress.xlsx", [["1HX98K177"], ["1HX98K199"]]));
+		initial.set("importComment", "  Первая смена  ");
 		const imported = await importInstallationWorkbookFromFormData(initial, editor);
 		expect(imported.baseDoneCount).toBe(1);
 		expect(archive.mock.calls.map((call) => call[2])).toEqual([
@@ -121,7 +126,14 @@ describe.skipIf(!testUrl)("installation workbook intake with PostgreSQL", () => 
 		expect((await importInstallationCableBaseFromFormData(base, editor)).changedCableCount).toBe(1);
 		const progress = new FormData();
 		progress.append("files", workbookFile("another-progress.xlsx", [["1HX98K179"]]));
+		progress.set("importComment", "Вторая смена");
 		expect((await importInstallationProgressFromFormData(progress, editor)).changedCableCount).toBe(1);
 		expect((await items()).map((item) => item.isDone)).toEqual([true, true, true, true]);
+		expect((await getActiveInstallationBoardData()).snapshot).not.toHaveProperty("importComments");
+		const notes = (await getActiveInstallationImportSnapshot())?.importComments;
+		expect(notes).toMatchObject([
+			{ content: "Первая смена", author: editor.login, fileNames: ["progress.xlsx"] },
+			{ content: "Вторая смена", author: editor.login, fileNames: ["another-progress.xlsx"] },
+		]);
 	});
 });

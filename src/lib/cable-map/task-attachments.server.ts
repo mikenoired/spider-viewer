@@ -80,7 +80,7 @@ export async function linkTaskDocument(tx: Transaction, listId: string, document
 	return linked.id;
 }
 
-type SourceImport = { checksum: string; stage: PriorityListKanbanStatus };
+type SourceImport = { checksum: string; stage: PriorityListKanbanStatus; comment?: string };
 
 function assertAttachmentTarget(
 	session: AuthSession,
@@ -138,7 +138,7 @@ export async function addTaskAttachment(data: FormData, session: AuthSession, so
 			errors: DocumentRowError[];
 		} | null = null;
 		if (rows) {
-			const { matchParsedTaskCables } = await import("./task-workflow.server");
+			const { insertTaskImportComment, matchParsedTaskCables } = await import("./task-workflow.server");
 			const members = new Set(
 				(
 					await tx
@@ -194,6 +194,9 @@ export async function addTaskAttachment(data: FormData, session: AuthSession, so
 				message: `${session.login} проверил скан; выполнено позиций: ${completedIds.length}.`,
 				payload: { report, marked: completedIds.length },
 			});
+			if (sourceImport?.comment) {
+				await insertTaskImportComment(tx, listId, session.id, sourceImport.comment);
+			}
 		}
 		if (existing) return { id: existing.id, reused: true, report };
 		const id = await linkTaskDocument(tx, listId, document);

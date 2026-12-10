@@ -25,6 +25,7 @@ import {
 	getTaskDocumentStage,
 	isTaskDocument,
 } from "@/lib/cable-map/task-documents";
+import { importCommentMaxLength } from "@/lib/import-comment";
 
 import { DocumentRecognition } from "./document-recognition";
 import type { DocumentReviewItem } from "./document-row-review";
@@ -59,6 +60,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const [documentReview, setDocumentReview] = useState<DocumentReviewItem[]>([]);
 	const [stage, setStage] = useState<PriorityListKanbanStatus>("formed");
 	const [title, setTitle] = useState("");
+	const [importComment, setImportComment] = useState("");
 	const [priority, setPriority] = useState<TaskPriority>("normal");
 	const [deadline, setDeadline] = useState("");
 	const [deadlineInput, setDeadlineInput] = useState("");
@@ -118,6 +120,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			formData.set("stage", stage);
 			formData.set("title", title || file.name);
 			formData.set("priority", priority);
+			if (importComment.trim()) formData.set("importComment", importComment);
 			if (deadline) formData.set("deadline", deadline);
 			const result = await uploadCableTaskList({ data: formData });
 			await router.invalidate();
@@ -129,6 +132,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			);
 			setAnalysis(null);
 			setFile(null);
+			setImportComment("");
 			ocr.clear();
 			setDocumentReview([]);
 		} catch (error) {
@@ -242,6 +246,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 								ocr.clear();
 								setFileRevision((previous) => previous + 1);
 								setFile(event.target.files?.[0] ?? null);
+								setImportComment("");
 								setAnalysis(null);
 								setReviewedRows(null);
 								setDocumentReview([]);
@@ -354,6 +359,19 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 									<div className="mt-2">Неоднозначны: {analysis.ambiguous.join(", ")}</div>
 								) : null}
 							</details>
+						) : null}
+						{analysis.allowedStages.length > 0 && analysis.matchedCount > 0 ? (
+							<Field>
+								<FieldLabel htmlFor="kanban-import-comment">Комментарий к импорту</FieldLabel>
+								<textarea
+									className="min-h-20 rounded-md border bg-background p-2 text-sm"
+									id="kanban-import-comment"
+									maxLength={importCommentMaxLength}
+									disabled={importing}
+									value={importComment}
+									onChange={(event) => setImportComment(event.target.value)}
+								/>
+							</Field>
 						) : null}
 						{analysis.allowedStages.length > 0 ? (
 							<label className="grid gap-1">

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { importCommentMaxLength } from "@/lib/import-comment";
 import type { InstallationSnapshotView } from "@/lib/installation/shared";
 
 export function InstallationImportPanel({
@@ -26,32 +27,46 @@ export function InstallationImportPanel({
 	importingProgress: boolean;
 	snapshot: InstallationSnapshotView | null;
 	onBaseUpload: (file: File) => Promise<boolean>;
-	onUpload: (file: File, baseFile: File | null, progressFiles: File[]) => Promise<boolean>;
-	onProgressUpload: (files: File[]) => Promise<boolean>;
+	onUpload: (file: File, baseFile: File | null, progressFiles: File[], comment: string) => Promise<boolean>;
+	onProgressUpload: (files: File[], comment: string) => Promise<boolean>;
 }) {
 	const [file, setFile] = useState<File | null>(null);
 	const [baseFile, setBaseFile] = useState<File | null>(null);
 	const [baseOnlyFile, setBaseOnlyFile] = useState<File | null>(null);
 	const [progressFiles, setProgressFiles] = useState<File[]>([]);
+	const [importComment, setImportComment] = useState("");
 	const busy = importing || importingBase || importingProgress;
 
 	const progressField = (
-		<Field>
-			<FieldLabel htmlFor="installation-progress-files">Файлы выполненных работ</FieldLabel>
-			<Input
-				id="installation-progress-files"
-				type="file"
-				accept=".ods,.xlsx,.xls"
-				multiple
-				disabled={!canEdit || busy}
-				onChange={(event) => setProgressFiles(Array.from(event.target.files ?? []))}
-			/>
-			<FieldDescription>
-				{snapshot
-					? "Поддержаны журналы готовности ИК и ДУ. Найденные кабели отмечаются готовыми в доске."
-					: "Необязательные журналы ИК и ДУ. Отметки применятся при первом импорте карточек монтажа."}
-			</FieldDescription>
-		</Field>
+		<>
+			<Field>
+				<FieldLabel htmlFor="installation-progress-files">Файлы выполненных работ</FieldLabel>
+				<Input
+					id="installation-progress-files"
+					type="file"
+					accept=".ods,.xlsx,.xls"
+					multiple
+					disabled={!canEdit || busy}
+					onChange={(event) => setProgressFiles(Array.from(event.target.files ?? []))}
+				/>
+				<FieldDescription>
+					{snapshot
+						? "Поддержаны журналы готовности ИК и ДУ. Найденные кабели отмечаются готовыми в доске."
+						: "Необязательные журналы ИК и ДУ. Отметки применятся при первом импорте карточек монтажа."}
+				</FieldDescription>
+			</Field>
+			<Field>
+				<FieldLabel htmlFor="installation-import-comment">Комментарий к импорту</FieldLabel>
+				<textarea
+					className="min-h-20 rounded-md border bg-background p-2 text-sm"
+					id="installation-import-comment"
+					maxLength={importCommentMaxLength}
+					value={importComment}
+					disabled={!canEdit || busy || progressFiles.length === 0}
+					onChange={(event) => setImportComment(event.target.value)}
+				/>
+			</Field>
+		</>
 	);
 
 	async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -64,8 +79,13 @@ export function InstallationImportPanel({
 			return;
 		}
 
-		if (!(await onUpload(file, baseFile, snapshot ? [] : progressFiles))) return;
-		if (!snapshot) setProgressFiles([]);
+		const initialProgress = snapshot ? [] : progressFiles;
+		if (!(await onUpload(file, baseFile, initialProgress, initialProgress.length ? importComment : "")))
+			return;
+		if (!snapshot) {
+			setProgressFiles([]);
+			setImportComment("");
+		}
 		setFile(null);
 		setBaseFile(null);
 		form.reset();
@@ -96,8 +116,9 @@ export function InstallationImportPanel({
 			return;
 		}
 
-		if (!snapshot || !(await onProgressUpload(progressFiles))) return;
+		if (!snapshot || !(await onProgressUpload(progressFiles, importComment))) return;
 		setProgressFiles([]);
+		setImportComment("");
 		form.reset();
 	}
 
@@ -229,6 +250,23 @@ function SnapshotSummary({ snapshot }: { snapshot: InstallationSnapshotView | nu
 				<SummaryItem label="Кабелей" value={String(snapshot.cableCount)} />
 				<SummaryItem label="Готово из базы" value={String(snapshot.baseDoneCount)} />
 			</div>
+			{snapshot.importComments?.length ? (
+				<details className="text-sm">
+					<summary className="cursor-pointer">Комментарии к импорту выполненных работ</summary>
+					<ul className="mt-2 grid max-h-80 gap-3 overflow-auto">
+						{[...snapshot.importComments].reverse().map((entry, index) => (
+							<li key={index} className="grid gap-1 border-t pt-2">
+								<p className="text-xs text-muted-foreground">
+									{entry.author} ·{" "}
+									{new Date(entry.createdAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })}
+								</p>
+								<p className="break-all text-xs text-muted-foreground">{entry.fileNames.join(", ")}</p>
+								<p className="break-words whitespace-pre-wrap">{entry.content}</p>
+							</li>
+						))}
+					</ul>
+				</details>
+			) : null}
 		</div>
 	);
 }

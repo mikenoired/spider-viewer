@@ -202,12 +202,28 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		form.set("stage", "formed");
 		const formed = await importCableTaskListFromFormData(form, tai);
 		form.set("stage", "curator_review");
+		form.set("importComment", "  Кабели второй смены  ");
 		const review = await importCableTaskListFromFormData(form, tai);
 		expect(review.id).not.toBe(formed.id);
 		form.set("reviewedRows", JSON.stringify([{ page: 1, cableLabel: "1HX98K176", completed: true }]));
 		const repeated = await importCableTaskListFromFormData(form, tai);
 		expect(repeated).toMatchObject({ id: review.id, reused: true });
 		expect(await getTaskAttachments(review.id)).toHaveLength(1);
+		const [comment] = await db
+			.select()
+			.from(schema.taskComments)
+			.where(eq(schema.taskComments.listId, review.id));
+		expect(comment?.content).toBe("Кабели второй смены");
+		form.set("importComment", "Уточнение к журналу");
+		await importCableTaskListFromFormData(form, tai);
+		const comments = await db
+			.select()
+			.from(schema.taskComments)
+			.where(eq(schema.taskComments.listId, review.id));
+		expect(comments.map(({ content }) => content).sort()).toEqual([
+			"Кабели второй смены",
+			"Уточнение к журналу",
+		]);
 		const [reviewItem] = await db
 			.select()
 			.from(schema.cableListItems)

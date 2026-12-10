@@ -7,10 +7,15 @@ import type { AuthSession } from "@/lib/auth/shared";
 import { ensureUploadFile } from "@/lib/cable-map/import.server";
 import { getDb } from "@/lib/db";
 import { installationKksGroups, installationKksItems, installationSnapshots } from "@/lib/db/schema";
+import { readImportComment } from "@/lib/import-comment";
 import { archiveUpload } from "@/lib/uploads.server";
 import { enToRuVisual } from "@/lib/utils";
 
-import { matchesInstallationProgress, readInstallationProgressFiles } from "./progress-import.server";
+import {
+	createInstallationImportComment,
+	matchesInstallationProgress,
+	readInstallationProgressFiles,
+} from "./progress-import.server";
 import type { InstallationKksItemType } from "./shared";
 
 type ParsedInstallationRow = {
@@ -39,7 +44,7 @@ type CableBaseEntry = {
 type WorkbookUpload = Awaited<ReturnType<typeof ensureUploadFile>>;
 type DbClient = ReturnType<typeof getDb>;
 type DbTransaction = Parameters<Parameters<DbClient["transaction"]>[0]>[0];
-type SnapshotSummary = ReturnType<typeof createSnapshotSummary>;
+type SnapshotSummary = (typeof installationSnapshots.$inferSelect)["summary"];
 type ActiveSnapshotForBase = NonNullable<Awaited<ReturnType<typeof getActiveInstallationSnapshotForBase>>>;
 type ActiveItemForBase = Awaited<ReturnType<typeof getActiveInstallationItemsForBase>>[number];
 type InstallationImportWriteInput = {
@@ -722,13 +727,20 @@ export async function importInstallationWorkbookFromFormData(formData: FormData,
 	if (!progressFiles.every((file) => file instanceof File)) {
 		throw new Error("Выберите файлы выполненных работ.");
 	}
+	const comment = readImportComment(formData);
 	const completedCableTokens = await readInstallationProgressFiles(progressFiles);
 	const input = createImportWriteInput(primaryUpload, baseUpload, completedCableTokens, session);
+	const summary: SnapshotSummary = {
+		...input.summary,
+		...(comment && progressFiles.length
+			? { importComments: [createInstallationImportComment(comment, progressFiles, session, input.now)] }
+			: {}),
+	};
 	await archiveUpload(primaryUpload.file, session.id, "installation");
 	if (baseUpload) await archiveUpload(baseUpload.file, session.id, "installation-base");
 	for (const file of progressFiles) await archiveUpload(file, session.id, "installation-progress");
 	const db = getDb();
-	const snapshot = await db.transaction((tx) => replaceActiveInstallationData(tx, input));
+	const snapshot = await db.transaction((tx) => replaceActiveInstallationData(tx, { ...input, summary }));
 
 	return {
 		snapshotId: snapshot.id,
@@ -766,7 +778,9 @@ export async function importInstallationCableBaseFromFormData(formData: FormData
 		await tx
 			.update(installationSnapshots)
 			.set({
-				summary: createUpdatedBaseSummary(snapshot.summary, plan.matchedRows.length, plan.doneRows.length),
+				summary: sql`${installationSnapshots.summary} || ${JSON.stringify(
+					createUpdatedBaseSummary(snapshot.summary, plan.matchedRows.length, plan.doneRows.length)
+				)}::jsonb`,
 				updatedAt: now,
 			})
 			.where(eq(installationSnapshots.id, snapshot.id));

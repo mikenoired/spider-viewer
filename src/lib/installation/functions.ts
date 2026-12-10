@@ -25,6 +25,12 @@ export const getInstallationBoardData = createServerFn({ method: "GET" }).handle
 	return getActiveInstallationBoardData();
 });
 
+export const getInstallationImportSnapshot = createServerFn({ method: "GET" }).handler(async () => {
+	await requireInstallationEditor();
+	const { getActiveInstallationImportSnapshot } = await import("./queries.server");
+	return getActiveInstallationImportSnapshot();
+});
+
 export const uploadInstallationWorkbook = createServerFn({ method: "POST" })
 	.inputValidator((input: FormData) => input)
 	.handler(async ({ data }) => {

@@ -404,7 +404,7 @@ it("restores a closed attachment draft only for its card and clears it on accoun
 	expect(screen.queryByText("Документ: attachment.pdf")).toBeNull();
 });
 
-it("sends the column selected after scan analysis when importing the list", async () => {
+it("sends the column and comment selected after scan analysis when importing the list", async () => {
 	analyzeCableTaskList.mockResolvedValueOnce({
 		fileName: "task.pdf",
 		totalCount: 1,
@@ -436,8 +436,12 @@ it("sends the column selected after scan analysis when importing the list", asyn
 	fireEvent.click(screen.getByRole("button", { name: "Анализировать файл" }));
 	const select = await screen.findByLabelText("Куда добавить загруженный список");
 	fireEvent.change(select, { target: { value: "curator_review" } });
+	fireEvent.change(screen.getByLabelText("Комментарий к импорту"), {
+		target: { value: "Монтаж второй смены" },
+	});
 	await act(async () => fireEvent.click(screen.getByRole("button", { name: "Подтвердить импорт" })));
 	const request = uploadCableTaskList.mock.calls[0]?.[0] as { data: FormData };
 	expect(request.data.get("stage")).toBe("curator_review");
+	expect(request.data.get("importComment")).toBe("Монтаж второй смены");
 	window.location.hash = "";
 });

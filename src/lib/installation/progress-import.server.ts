@@ -4,10 +4,12 @@ import * as Xlsx from "xlsx";
 import type { AuthSession } from "@/lib/auth/shared";
 import { getDb } from "@/lib/db";
 import { installationKksItems, installationSnapshots } from "@/lib/db/schema";
+import { readImportComment } from "@/lib/import-comment";
 import { archiveUpload } from "@/lib/uploads.server";
 import { enToRuVisual } from "@/lib/utils";
 
 import { ensureUploadFile } from "../cable-map/import.server";
+import type { InstallationImportComment } from "./shared";
 
 type WorkbookProfile = {
 	sheetName: string;
@@ -195,6 +197,20 @@ function chunkValues<T>(values: T[], size: number) {
 	return chunks;
 }
 
+export function createInstallationImportComment(
+	content: string,
+	files: File[],
+	session: AuthSession,
+	now: Date
+): InstallationImportComment {
+	return {
+		content,
+		fileNames: files.map((file) => file.name),
+		author: session.login,
+		createdAt: now.toISOString(),
+	};
+}
+
 export async function importInstallationProgressFromFormData(formData: FormData, session: AuthSession) {
 	const files = formData.getAll("files").filter((file): file is File => file instanceof File);
 	const uploadFiles =
@@ -204,6 +220,7 @@ export async function importInstallationProgressFromFormData(formData: FormData,
 		throw new Error("Выберите файлы выполненных работ.");
 	}
 
+	const comment = readImportComment(formData);
 	const completedCableTokens = await readInstallationProgressFiles(uploadFiles);
 	const db = getDb();
 	const snapshot = await getActiveInstallationSnapshot(db);
@@ -217,7 +234,7 @@ export async function importInstallationProgressFromFormData(formData: FormData,
 	const changedRows = matchedRows.filter((row) => !row.isDone);
 
 	for (const file of uploadFiles) await archiveUpload(file, session.id, "installation-progress");
-	if (matchedRows.length === 0) {
+	if (matchedRows.length === 0 && !comment) {
 		return {
 			fileCount: uploadFiles.length,
 			recognizedCableCount: completedCableTokens.size,
@@ -229,6 +246,20 @@ export async function importInstallationProgressFromFormData(formData: FormData,
 	const now = new Date();
 
 	await db.transaction(async (tx) => {
+		if (comment) {
+			const entry = createInstallationImportComment(comment, uploadFiles, session, now);
+			await tx
+				.update(installationSnapshots)
+				.set({
+					summary: sql`jsonb_set(
+						${installationSnapshots.summary}, '{importComments}',
+						coalesce(${installationSnapshots.summary}->'importComments', '[]'::jsonb) ||
+						${JSON.stringify([entry])}::jsonb
+					)`,
+					updatedAt: now,
+				})
+				.where(eq(installationSnapshots.id, snapshot.id));
+		}
 		for (const chunk of chunkValues(changedRows, 500)) {
 			if (chunk.length === 0) continue;
 

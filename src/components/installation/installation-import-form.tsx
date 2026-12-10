@@ -19,7 +19,7 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 	const [importingBase, setImportingBase] = useState(false);
 	const [importingProgress, setImportingProgress] = useState(false);
 
-	async function handleUpload(file: File, baseFile: File | null, progressFiles: File[]) {
+	async function handleUpload(file: File, baseFile: File | null, progressFiles: File[], comment: string) {
 		setImporting(true);
 
 		try {
@@ -27,6 +27,7 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 			formData.set("file", file);
 			if (baseFile) formData.set("baseFile", baseFile);
 			for (const progressFile of progressFiles) formData.append("progressFiles", progressFile);
+			if (comment.trim()) formData.set("importComment", comment);
 
 			const result = await uploadInstallationWorkbook({ data: formData });
 
@@ -41,7 +42,7 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 		}
 	}
 
-	async function handleProgressUpload(files: File[]) {
+	async function handleProgressUpload(files: File[], comment: string) {
 		setImportingProgress(true);
 
 		try {
@@ -51,6 +52,7 @@ export function InstallationImportForm({ snapshot }: { snapshot: InstallationSna
 				formData.append("files", file);
 			}
 
+			if (comment.trim()) formData.set("importComment", comment);
 			const result = await uploadInstallationProgressWorkbooks({ data: formData });
 
 			await router.invalidate();

@@ -18,6 +18,7 @@ import {
 	taskEvents,
 	users,
 } from "@/lib/db/schema";
+import { readImportComment } from "@/lib/import-comment";
 import { archiveUpload } from "@/lib/uploads.server";
 
 import {
@@ -670,9 +671,33 @@ async function addTaskEvent(
 	return event;
 }
 
+type TaskImportTransaction = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+export async function insertTaskImportComment(
+	tx: TaskImportTransaction,
+	listId: string,
+	userId: string,
+	content: string
+) {
+	if (!content) return;
+	const [existing] = await tx
+		.select({ id: taskComments.id })
+		.from(taskComments)
+		.where(
+			and(
+				eq(taskComments.listId, listId),
+				eq(taskComments.createdByUserId, userId),
+				eq(taskComments.content, content)
+			)
+		)
+		.limit(1);
+	if (!existing) await tx.insert(taskComments).values({ listId, createdByUserId: userId, content });
+}
+
 export async function importCableTaskListFromFormData(formData: FormData, session: AuthSession) {
 	const { file, fileType, buffer, parsed, scan, reviewedRows } = await readTaskListUpload(formData, session);
 	const stage = String(formData.get("stage") ?? "formed") as PriorityListKanbanStatus;
+	const comment = readImportComment(formData);
 	const title = normalize(formData.get("title")) || file.name;
 	const priority = normalize(formData.get("priority")) || "normal";
 	const deadline = normalize(formData.get("deadline")) || null;
@@ -705,7 +730,18 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 	if (existing) {
 		if (scan) {
 			formData.set("listId", existing.id);
-			await addTaskAttachment(formData, session, { checksum, stage });
+			await addTaskAttachment(formData, session, { checksum, stage, comment });
+		} else if (comment) {
+			await db.transaction(async (tx) => {
+				const [target] = await tx
+					.select({ status: priorityRoomLists.status })
+					.from(priorityRoomLists)
+					.where(eq(priorityRoomLists.id, existing.id))
+					.for("update");
+				if (target?.status !== stage)
+					throw new Error("Выберите текущий столбец карточки исходного файла для сохранения комментария.");
+				await insertTaskImportComment(tx, existing.id, session.id, comment);
+			});
 		}
 		return {
 			id: existing.id,
@@ -816,12 +852,14 @@ export async function importCableTaskListFromFormData(formData: FormData, sessio
 			createdAt: now,
 		});
 
+		await insertTaskImportComment(tx, created.id, session.id, comment);
+
 		return [created];
 	});
 
 	if (scan && reused) {
 		formData.set("listId", list.id);
-		await addTaskAttachment(formData, session, { checksum, stage });
+		await addTaskAttachment(formData, session, { checksum, stage, comment });
 	}
 	await addDepartmentNotifications(
 		recipientDepartment,

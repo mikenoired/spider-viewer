@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { userDepartments, userRoles, userStatuses } from "@/lib/auth/shared";
+import type { InstallationImportComment } from "@/lib/installation/shared";
 
 export const userRoleEnum = pgEnum("user_role", userRoles);
 export const userStatusEnum = pgEnum("user_status", userStatuses);
@@ -356,6 +357,7 @@ export const installationSnapshots = pgTable(
 				mechanismCount?: number;
 				baseMatchedCount?: number;
 				baseDoneCount?: number;
+				importComments?: InstallationImportComment[];
 			}>()
 			.notNull()
 			.default({
