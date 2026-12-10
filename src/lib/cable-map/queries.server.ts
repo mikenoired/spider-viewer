@@ -33,6 +33,7 @@ import type {
 	PriorityRoomListView,
 	SnapshotKind,
 	SnapshotSummaryView,
+	ZoneConnectionView,
 } from "./shared";
 import { shaftBucketLabels } from "./shared";
 
@@ -164,6 +165,7 @@ async function getDashboardImportedRows(db: DbClient, snapshotId: string) {
 			graphSide: importedCableRows.graphSide,
 			graphSubzone: importedCableRows.graphSubzone,
 			sourceZone: importedCableRows.fromZone,
+			toZone: importedCableRows.toZone,
 			level: importedCableRows.level,
 			cableLabel: importedCableRows.cableLabel,
 			cableJournal: importedCableRows.cableJournal,
@@ -532,9 +534,24 @@ function getAverageRoomProgress(cables: Pick<GraphCableView, "progress">[]) {
 	return Math.round(cables.reduce((total, cable) => total + cable.progress, 0) / cables.length);
 }
 
+function summarizeZoneConnections(rows: DashboardImportedRow[]): ZoneConnectionView[] {
+	const connections = new Map<string, ZoneConnectionView>();
+	for (const { sourceZone: fromZone, toZone } of rows) {
+		const key = JSON.stringify([fromZone, toZone]);
+		const connection = connections.get(key) ?? { fromZone, toZone, cableCount: 0 };
+		connection.cableCount++;
+		connections.set(key, connection);
+	}
+	return [...connections.values()].sort(
+		(left, right) =>
+			compareRoomNames(left.fromZone, right.fromZone) || compareRoomNames(left.toZone, right.toZone)
+	);
+}
+
 function appendImportedCablesToGroups(
 	groups: Map<string, GraphGroupView>,
-	importedRows: DashboardImportedRow[]
+	importedRows: DashboardImportedRow[],
+	showZones?: boolean
 ) {
 	const roomIndex = buildRoomIndex(groups);
 
@@ -553,6 +570,7 @@ function appendImportedCablesToGroups(
 			cableNumber: row.cableNumber,
 			fromRoom: row.fromRoom,
 			toRoom: row.toRoom,
+			...(showZones ? { toZone: row.toZone } : {}),
 			threadLength: row.threadLength ?? 0,
 			threadCount: row.threadCount ?? 0,
 			totalLength: row.totalLength ?? 0,
@@ -612,13 +630,15 @@ type LevelEntry = {
 function buildDashboardLevels(
 	groups: Map<string, GraphGroupView>,
 	manualRoomsByGroup: Map<string, GraphManualRoomView[]>,
-	showDestinationRooms?: boolean
+	showDestinationRooms?: boolean,
+	showZones?: boolean
 ) {
 	const levelMap = new Map<string, LevelEntry>();
 	const allPrimaryRooms: GraphRoomView[] = [];
 	let destinationRoomCount = 0;
 
 	for (const group of groups.values()) {
+		if (showZones) group.showZoneLabel = true;
 		if (showDestinationRooms) {
 			group.showDestinationRooms = true;
 			destinationRoomCount += group.secondaryRooms.length;
@@ -784,12 +804,13 @@ export async function getActiveDashboardData(
 	const priorityAuthorsByRoom = buildPriorityAuthorsByRoom(priorityRows);
 	const kanbanMetaByRoom = await buildPriorityKanbanMetaByRoom(db, kanbanStateRows);
 	const groups = buildGroups(rows, copperMassByGroup, priorityAuthorsByRoom, kanbanMetaByRoom);
-	appendImportedCablesToGroups(groups, importedRows);
+	appendImportedCablesToGroups(groups, importedRows, snapshot.summary.showZones);
 	const manualRoomsByGroup = buildManualRoomsByGroup(manualRoomRows);
 	const { levels, allPrimaryRooms, destinationRoomCount } = buildDashboardLevels(
 		groups,
 		manualRoomsByGroup,
-		snapshot.summary.showDestinationRooms
+		snapshot.summary.showDestinationRooms,
+		snapshot.summary.showZones
 	);
 
 	return {
@@ -798,6 +819,7 @@ export async function getActiveDashboardData(
 		priorityLists: await buildPriorityListSummary(db, priorityLists),
 		priorityRoomCount: priorityAuthorsByRoom.size,
 		priorityKanbanRooms: buildPriorityKanbanRooms(groups, kanbanMetaByRoom),
+		...(snapshot.summary.showZones ? { zoneConnections: summarizeZoneConnections(importedRows) } : {}),
 		levels,
 	};
 }

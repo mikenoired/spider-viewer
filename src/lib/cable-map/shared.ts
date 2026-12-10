@@ -218,6 +218,7 @@ export type GraphBucketView = {
 };
 
 export type GraphCableView = {
+	toZone?: string;
 	id: string;
 	cableLabel: string;
 	cableJournal: string;
@@ -265,6 +266,7 @@ export type GraphGroupView = {
 	primaryRooms: GraphRoomView[];
 	secondaryRooms: GraphRoomView[];
 	showDestinationRooms?: boolean;
+	showZoneLabel?: boolean;
 	manualRooms: GraphManualRoomView[];
 	buckets: GraphBucketView[];
 };
@@ -353,7 +355,14 @@ export type PriorityKanbanRoomView = {
 	checkedByLogin: string | null;
 };
 
+export type ZoneConnectionView = {
+	fromZone: string;
+	toZone: string;
+	cableCount: number;
+};
+
 export type DashboardData = {
+	zoneConnections?: ZoneConnectionView[];
 	snapshot: SnapshotSummaryView | null;
 	snapshotKind: SnapshotKind;
 	priorityLists: PriorityRoomListView[];

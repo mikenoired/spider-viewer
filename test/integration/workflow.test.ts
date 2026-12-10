@@ -390,6 +390,55 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		expect(await db.select().from(schema.cables)).toHaveLength(4);
 	});
 
+	it("places zoned PSE destinations in their own zone and counts every cable once", async () => {
+		const headers = [
+			"Наименование",
+			"№ кабеля",
+			"Марка кабеля (монтажная)",
+			"Откуда (оборудование)",
+			"Откуда (помещение)",
+			"Откуда (зона)",
+			"Z начало",
+			"Куда (помещение)",
+			"Куда (зона)",
+			"Z конец",
+			"Длина проектная, м",
+			"Трассировка",
+		];
+		const rows = [
+			headers,
+			["Журнал", "1", "c-1", "Панель", "А101", "ЗКД", "0", "А101", "МЗ", "3.6", "10", ""],
+			["Журнал", "2", "c-2", "Панель", "А101", "ЗКД", "0", "А102", "", "3.6", "15", ""],
+			["Журнал", "3", "c-3", "Панель", "", "ЭЭТУ", "", "А103", "ЭСД", "6.6", "20", ""],
+		];
+		await importWorkbookFromFormData(workbook(rows, "Реестр"), master);
+
+		const dashboard = await getActiveDashboardData();
+		const groups = dashboard.levels.flatMap((level) => [...level.dirtyGroups, ...level.cleanGroups]);
+		const source = groups.find((group) => group.sourceZone === "ЗКД");
+		const destination = groups.find((group) => group.sourceZone === "МЗ");
+		expect(source).toMatchObject({ level: "0", cableCount: 2, showZoneLabel: true });
+		expect(source?.primaryRooms[0]?.cables.map((cable) => cable.toZone)).toEqual(["МЗ", ""]);
+		expect(destination).toMatchObject({ level: "3,6", cableCount: 0, showZoneLabel: true });
+		expect(destination?.secondaryRooms.map((room) => room.roomName)).toEqual(["А101"]);
+		expect(groups.find((group) => group.sourceZone === "ЭЭТУ")?.primaryRooms[0]?.roomName).toBe(
+			"Помещение не указано"
+		);
+		expect(
+			groups
+				.flatMap((group) => group.secondaryRooms)
+				.map((room) => room.roomName)
+				.sort()
+		).toEqual(["А101", "А103"]);
+		expect(groups.reduce((count, group) => count + group.cableCount, 0)).toBe(3);
+		expect(groups.reduce((length, group) => length + group.totalLength, 0)).toBe(45);
+		expect(dashboard.zoneConnections).toEqual([
+			{ fromZone: "ЗКД", toZone: "", cableCount: 1 },
+			{ fromZone: "ЗКД", toZone: "МЗ", cableCount: 1 },
+			{ fromZone: "ЭЭТУ", toZone: "ЭСД", cableCount: 1 },
+		]);
+	});
+
 	it("resets canonical progress even without a per-snapshot progress row", async () => {
 		await importWorkbookFromFormData(workbook(mapRows(1)), master);
 		const [cable] = await db.select().from(schema.cables);

@@ -3,13 +3,16 @@ import {
 	graphSubzoneLabelsBySnapshotKind,
 	mapTitleBySnapshotKind,
 	type SnapshotKind,
+	type ZoneConnectionView,
 } from "@/lib/cable-map/shared";
 
 import type { GraphSide } from "./types";
 import { getShaftX } from "./utils";
 
-export function MapTitle({ snapshotKind }: { snapshotKind: SnapshotKind }) {
-	const sideLabels = graphSideLabelsBySnapshotKind[snapshotKind];
+export function MapTitle({ snapshotKind, showZones }: { snapshotKind: SnapshotKind; showZones?: boolean }) {
+	const sideLabels = showZones
+		? { dirty: "ЗКД", clean: "Другие зоны" }
+		: graphSideLabelsBySnapshotKind[snapshotKind];
 
 	return (
 		<div className="space-y-1 text-center">
@@ -26,6 +29,38 @@ export function MapTitle({ snapshotKind }: { snapshotKind: SnapshotKind }) {
 				</div>
 			</div>
 		</div>
+	);
+}
+
+export function ZoneConnections({ connections }: { connections: ZoneConnectionView[] }) {
+	return (
+		<details className="rounded-lg border border-border bg-card px-4 py-3 text-sm">
+			<summary className="cursor-pointer font-semibold">Связи между зонами</summary>
+			<table className="mt-3 w-full text-left">
+				<thead className="border-b text-muted-foreground">
+					<tr>
+						<th scope="col" className="py-2 pr-2 font-medium">
+							Откуда
+						</th>
+						<th scope="col" className="py-2 pr-2 font-medium">
+							Куда
+						</th>
+						<th scope="col" className="py-2 text-right font-medium">
+							Кабелей
+						</th>
+					</tr>
+				</thead>
+				<tbody className="divide-y">
+					{connections.map(({ fromZone, toZone, cableCount }) => (
+						<tr key={JSON.stringify([fromZone, toZone])}>
+							<td className="py-2 pr-2">{fromZone}</td>
+							<td className="py-2 pr-2">{toZone || "Зона не указана"}</td>
+							<td className="py-2 text-right tabular-nums">{cableCount.toLocaleString("ru-RU")}</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</details>
 	);
 }
 
