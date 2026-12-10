@@ -409,7 +409,7 @@ function TaskDialog({
 							{task.comments.map((item) => (
 								<div key={item.id} className="rounded border p-2 text-sm">
 									<b>{item.login}</b> · {new Date(item.createdAt).toLocaleString("ru-RU")}
-									<div>{item.content}</div>
+									<div className="break-words whitespace-pre-wrap">{item.content}</div>
 								</div>
 							))}
 						</section>
@@ -681,6 +681,25 @@ export function InstallationKanbanBoard({
 								const target = notification.listId
 									? lists.find((list) => list.id === notification.listId)
 									: null;
+
+								if (notification.remarkContent) {
+									return (
+										<details key={notification.id} className="rounded border bg-background p-2">
+											<summary className="cursor-pointer font-medium">{notification.message}</summary>
+											<p className="mt-2 break-words whitespace-pre-wrap">{notification.remarkContent}</p>
+											{target ? (
+												<Button
+													type="button"
+													size="sm"
+													variant="outline"
+													className="mt-2"
+													onClick={() => setSelectedList(target)}>
+													Открыть карточку и комментарии
+												</Button>
+											) : null}
+										</details>
+									);
+								}
 
 								return target ? (
 									<Button

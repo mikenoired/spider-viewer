@@ -316,6 +316,7 @@ export type RemarkView = {
 	id: string;
 	targetType: RemarkTargetType;
 	targetId: string;
+	listId: string | null;
 	targetLabel: string;
 	content: string;
 	status: RemarkStatus;

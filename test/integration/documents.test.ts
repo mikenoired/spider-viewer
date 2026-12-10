@@ -13,8 +13,15 @@ import { clearHistory } from "../../scripts/clear-history";
 import * as storage from "../../scripts/storage";
 const { addTaskAttachment, getTaskAttachments, downloadTaskAttachment } =
 	await import("@/lib/cable-map/task-attachments.server");
-const { analyzeCableTaskListFromFormData, importCableTaskListFromFormData, transitionKanbanTask } =
-	await import("@/lib/cable-map/task-workflow.server");
+const {
+	analyzeCableTaskListFromFormData,
+	createKanbanRemark,
+	createTaskComment,
+	getKanbanTaskData,
+	getMyNotifications,
+	importCableTaskListFromFormData,
+	transitionKanbanTask,
+} = await import("@/lib/cable-map/task-workflow.server");
 const testUrl = process.env.APP_TEST_DATABASE_URL;
 
 describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () => {
@@ -104,6 +111,28 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 			await expect(addTaskAttachment(data(list.id), session)).rejects.toThrow("свой столбец");
 		expect(archive).not.toHaveBeenCalled();
 		expect(await getTaskAttachments(list.id)).toHaveLength(0);
+	});
+	it("gives the addressed user the exact remark in direct and older department notifications", async () => {
+		const list = await task();
+		const content = "Сверить монтажную отметку второй смены";
+		const remark = await createKanbanRemark(
+			{ listId: list.id, content, assignedDepartment: "skm", assignedUserId: mounting.id },
+			master
+		);
+		await createTaskComment({ listId: list.id, content: "См. журнал второй смены" }, master);
+		const current = await getMyNotifications(mounting);
+		expect(current).toHaveLength(2);
+		expect(current.every((row) => row.remarkId === remark.id && row.remarkContent === content)).toBe(true);
+
+		await db
+			.update(schema.notifications)
+			.set({ remarkId: null })
+			.where(sql`${schema.notifications.dedupeKey} like 'remark-event:%'`);
+		const older = await getMyNotifications(mounting);
+		expect(older.every((row) => row.remarkId === remark.id && row.remarkContent === content)).toBe(true);
+		expect(await getMyNotifications(commissioning)).toEqual([]);
+		const taskData = await getKanbanTaskData(list.id, mounting);
+		expect(taskData.comments[0]?.content).toBe("См. журнал второй смены");
 	});
 	it("attaches the original once and leaves cables and completion unchanged", async () => {
 		const list = await task();

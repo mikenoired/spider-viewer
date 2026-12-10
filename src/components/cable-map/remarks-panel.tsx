@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { CheckIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -154,7 +154,18 @@ export function RemarksPanel({ data, canManage }: { data: RemarksData; canManage
 										{remark.status === "open" ? "Открыто" : "Решено"}
 									</Badge>
 								</div>
-								<p className="mt-3 whitespace-pre-wrap text-sm">{remark.content}</p>
+								<details className="mt-3 text-sm">
+									<summary className="cursor-pointer font-medium">Текст замечания</summary>
+									<p className="mt-2 break-words whitespace-pre-wrap">{remark.content}</p>
+									{remark.listId ? (
+										<Link
+											to="/app"
+											hash={`kanban-task-${remark.listId}`}
+											className="mt-2 inline-block font-medium text-primary underline-offset-4 hover:underline">
+											Открыть карточку и комментарии
+										</Link>
+									) : null}
+								</details>
 								{canManage ? (
 									<Button
 										type="button"

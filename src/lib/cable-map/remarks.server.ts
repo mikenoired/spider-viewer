@@ -92,6 +92,7 @@ export async function getRemarksData(): Promise<RemarksData> {
 			id: row.id,
 			targetType: row.targetType,
 			targetId: row.targetId,
+			listId: row.listId,
 			targetLabel: labelsByTarget.get(`${row.targetType}:${row.targetId}`) ?? "Исходная запись недоступна",
 			content: row.content,
 			status: row.status,

@@ -633,7 +633,8 @@ async function addDepartmentNotifications(
 	type: string,
 	message: string,
 	dedupePrefix: string,
-	excludeUserId?: string
+	excludeUserId?: string,
+	remarkId?: string
 ) {
 	if (!department) return;
 
@@ -647,6 +648,7 @@ async function addDepartmentNotifications(
 		.map((recipient) => ({
 			userId: recipient.id,
 			listId,
+			remarkId,
 			type,
 			message,
 			dedupeKey: `${dedupePrefix}:${recipient.id}`,
@@ -1417,7 +1419,8 @@ export async function createKanbanRemark(input: CreateKanbanRemarkInput, session
 		"remark_assigned",
 		"Вашему подразделению адресовано замечание по списку кабелей.",
 		`remark-event:${event?.id ?? remark.id}`,
-		session.id
+		session.id,
+		remark.id
 	);
 	return remark;
 }
@@ -1647,15 +1650,34 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 export async function getMyNotifications(session: AuthSession) {
 	const db = getDb();
 	const rows = await db
-		.select()
+		.select({ notification: notifications, remarkContent: remarks.content, remarkId: remarks.id })
 		.from(notifications)
+		.leftJoin(
+			taskEvents,
+			and(
+				eq(notifications.type, "remark_assigned"),
+				eq(taskEvents.eventType, "remark"),
+				eq(taskEvents.listId, notifications.listId),
+				sql`${notifications.remarkId} is null`,
+				sql`${notifications.dedupeKey} = concat('remark-event:', ${taskEvents.id}, ':', ${notifications.userId})`
+			)
+		)
+		.leftJoin(
+			remarks,
+			and(
+				eq(remarks.listId, notifications.listId),
+				sql`${remarks.id}::text = coalesce(${notifications.remarkId}::text, ${taskEvents.payload}->>'remarkId')`
+			)
+		)
 		.where(eq(notifications.userId, session.id))
 		.orderBy(desc(notifications.createdAt))
 		.limit(50);
-	return rows.map((row) => ({
-		...row,
-		createdAt: row.createdAt.toISOString(),
-		readAt: row.readAt?.toISOString() ?? null,
+	return rows.map(({ notification, remarkContent, remarkId }) => ({
+		...notification,
+		remarkId: remarkId ?? notification.remarkId,
+		remarkContent,
+		createdAt: notification.createdAt.toISOString(),
+		readAt: notification.readAt?.toISOString() ?? null,
 	}));
 }
 
