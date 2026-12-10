@@ -241,3 +241,78 @@ it("requires completion review and sends corrected flags to the existing card", 
 	});
 	expect(request.data.get("listId")).toBe("list-id");
 });
+
+it("analyzes a manually entered cable and reports the other unreadable page", async () => {
+	recognizeDocument.mockImplementationOnce(async (_file, onPage, onProgress) => {
+		onProgress("Подготовка страниц PDF", 2);
+		for (const page of [1, 2]) {
+			onPage({ page, preview: "", rotation: 0, text: "", rows: [], error: "Страница не распознана" });
+		}
+	});
+	analyzeCableTaskList.mockResolvedValue({
+		fileName: "unreadable.pdf",
+		totalCount: 2,
+		matchedCount: 1,
+		missing: [],
+		ambiguous: [],
+		documentReview: [],
+		baseCount: 10,
+		allowedStages: ["formed"],
+		warnings: [],
+		skippedSheets: [],
+	});
+	render(
+		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
+	);
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["%PDF-1.7"], "unreadable.pdf")] },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+	await screen.findByText(/Распознавание закончено/);
+	fireEvent.click(screen.getByText("Ввести ККС и выполнение вручную"));
+	const add = screen.getByRole("button", { name: "Добавить строку вручную" }) as HTMLButtonElement;
+	expect(add.disabled).toBe(true);
+	fireEvent.change(screen.getByLabelText("ККС вручную"), { target: { value: " 1HX98K176 " } });
+	expect(add.disabled).toBe(true);
+	fireEvent.change(screen.getByLabelText("Статус выполнения вручную"), { target: { value: "completed" } });
+	fireEvent.click(add);
+	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
+	const analyze = screen.getByRole("button", { name: "Анализировать файл" }) as HTMLButtonElement;
+	expect(analyze.disabled).toBe(false);
+	await act(async () => fireEvent.click(analyze));
+	const request = analyzeCableTaskList.mock.calls[0]?.[0] as { data: FormData };
+	const rows = JSON.parse(String(request.data.get("reviewedRows")));
+	expect(rows).toHaveLength(2);
+	expect(rows[0]).toMatchObject({ page: 1, cableLabel: "1HX98K176", completed: true });
+	expect(rows[1]).toMatchObject({ page: 2, cableLabel: "", completed: false });
+});
+
+it("uploads an attachment with manual completion when OCR could not open the file", async () => {
+	recognizeDocument.mockRejectedValueOnce(new Error("Не удалось открыть PDF"));
+	const refresh = mock(async () => undefined);
+	render(
+		<TaskAttachments
+			listId="list-id"
+			status="in_progress"
+			session={{ id: "user-id", role: "user", login: "tester", department: "skm" }}
+			attachments={[]}
+			onChange={refresh}
+		/>
+	);
+	fireEvent.change(screen.getByLabelText("Прикрепить PDF или скан"), {
+		target: { files: [new File(["%PDF-1.7"], "unreadable.pdf")] },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Распознать PDF / скан" }));
+	await screen.findByText("Не удалось открыть PDF");
+	fireEvent.click(screen.getByText("Ввести ККС и выполнение вручную"));
+	fireEvent.change(screen.getByLabelText("Страница ручного ввода"), { target: { value: "3" } });
+	fireEvent.change(screen.getByLabelText("ККС вручную"), { target: { value: "1HX98K177" } });
+	fireEvent.change(screen.getByLabelText("Статус выполнения вручную"), { target: { value: "pending" } });
+	fireEvent.click(screen.getByRole("button", { name: "Добавить строку вручную" }));
+	fireEvent.click(screen.getByRole("button", { name: "Строки и выполнение проверены" }));
+	fireEvent.click(screen.getByRole("button", { name: "Сохранить файл и выполнение" }));
+	await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+	expect(JSON.parse(String(attach.mock.calls[0]![0].data.get("reviewedRows")))).toMatchObject([
+		{ page: 3, cableLabel: "1HX98K177", completed: false },
+	]);
+});

@@ -9,7 +9,11 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import type { DocumentPageResult } from "@/lib/cable-map/document-ocr";
 import { recognizeCachedTaskDocument } from "@/lib/cable-map/document-ocr-cache";
-import { type DocumentCableRow, documentCableRowSchema } from "@/lib/cable-map/task-documents";
+import {
+	type DocumentCableRow,
+	documentCableRowSchema,
+	documentCableRowsSchema,
+} from "@/lib/cable-map/task-documents";
 
 import { type DocumentReviewItem, DocumentRowReview } from "./document-row-review";
 
@@ -56,6 +60,10 @@ export function DocumentRecognition({
 	const [reviewBusy, setReviewBusy] = useState(false);
 	const [originalPage, setOriginalPage] = useState(1);
 	const [expandedRow, setExpandedRow] = useState<number | null>(null);
+	const [manualLabel, setManualLabel] = useState("");
+	const [manualStatus, setManualStatus] = useState("");
+	const [manualPage, setManualPage] = useState("1");
+	const manualPageLimit = file.name.toLowerCase().endsWith(".pdf") ? (totalPages ?? 50) : 1;
 	const controller = useRef<AbortController | null>(null);
 	useEffect(() => () => controller.current?.abort(), []);
 	async function recognize() {
@@ -123,6 +131,45 @@ export function DocumentRecognition({
 			)
 		);
 		onRows(null);
+	}
+	function addManualRow() {
+		const page = Number(manualPage);
+		const cableLabel = manualLabel.trim();
+		if (!cableLabel || !manualStatus) return;
+		const row = documentCableRowSchema.safeParse({
+			page,
+			cableLabel,
+			completed: manualStatus === "completed",
+		});
+		if (!row.success || page > manualPageLimit) {
+			toast.error(`Проверьте ККС и страницу (1–${manualPageLimit}).`);
+			return;
+		}
+		setRows((previous) => [...previous, row.data]);
+		setManualLabel("");
+		setManualStatus("");
+		onRows(null);
+	}
+
+	function confirmRows() {
+		const identifiedPages = new Set(
+			rows.filter((row) => row.cableLabel.trim() || row.cableNumber.trim()).map((row) => row.page)
+		);
+		const unreadPages = pages
+			.filter((page) => (page.error || page.rows.length === 0) && !identifiedPages.has(page.page))
+			.map((page) => ({
+				page: page.page,
+				sourceRow: 1,
+				cableLabel: "",
+				sourceText: "Страница не распознана",
+			}));
+		const checked = documentCableRowsSchema.safeParse([...rows, ...unreadPages]);
+		if (!checked.success) {
+			toast.error("Проверьте ККС, номера страниц (1–50) и количество строк (до 5000).");
+			return;
+		}
+		onRows(checked.data);
+		toast.success("Строки и отметки выполнения проверены.");
 	}
 	const pageProgress = totalPages === null ? null : Math.floor((pages.length / totalPages) * 100);
 	const locked = reviewBusy || disabled;
@@ -238,6 +285,58 @@ export function DocumentRecognition({
 					}}
 					onApply={(index, label) => update(index, "cableLabel", label)}
 				/>
+			) : null}
+			{!running ? (
+				<details className="rounded-md border p-3">
+					<summary className="w-fit cursor-pointer text-sm font-medium">
+						Ввести ККС и выполнение вручную
+					</summary>
+					<div className="mt-3 grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem]">
+						<label className="grid gap-1 text-xs">
+							ККС
+							<Input
+								aria-label="ККС вручную"
+								value={manualLabel}
+								maxLength={200}
+								disabled={locked}
+								onChange={(event) => setManualLabel(event.target.value)}
+							/>
+						</label>
+						<label className="grid gap-1 text-xs">
+							Статус выполнения
+							<select
+								aria-label="Статус выполнения вручную"
+								className="h-9 min-w-0 rounded-md border bg-background px-2 text-sm"
+								value={manualStatus}
+								disabled={locked}
+								onChange={(event) => setManualStatus(event.target.value)}>
+								<option value="">Выберите статус</option>
+								<option value="completed">Выполнено монтажем</option>
+								<option value="pending">Без отметки о монтаже</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-xs">
+							Страница
+							<Input
+								aria-label="Страница ручного ввода"
+								type="number"
+								min={1}
+								max={manualPageLimit}
+								value={manualPage}
+								disabled={locked}
+								onChange={(event) => setManualPage(event.target.value)}
+							/>
+						</label>
+					</div>
+					<Button
+						type="button"
+						variant="outline"
+						className="mt-3"
+						disabled={locked || !manualLabel.trim() || !manualStatus}
+						onClick={addManualRow}>
+						Добавить строку вручную
+					</Button>
+				</details>
 			) : null}
 			{!running && rows.length > 0 ? (
 				<div className="grid min-w-0 gap-2">
@@ -396,42 +495,11 @@ export function DocumentRecognition({
 				</div>
 			) : null}
 			{!running ? (
-				<div className="flex flex-wrap gap-2">
+				<div>
 					<Button
 						type="button"
-						variant="outline"
-						disabled={running || reviewBusy || disabled}
-						onClick={() => {
-							setRows((previous) => [
-								...previous,
-								{ ...documentCableRowSchema.parse({ page: 1, cableLabel: "new" }), cableLabel: "" },
-							]);
-							onRows(null);
-						}}>
-						Добавить строку вручную
-					</Button>
-					<Button
-						type="button"
-						disabled={running || reviewBusy || disabled || (rows.length === 0 && pages.length === 0)}
-						onClick={() => {
-							try {
-								const checked = rows.map((row) => documentCableRowSchema.parse(row));
-								for (const page of pages) {
-									if (page.error || page.rows.length === 0)
-										checked.push(
-											documentCableRowSchema.parse({
-												page: page.page,
-												sourceRow: 1,
-												sourceText: "Страница не распознана",
-											})
-										);
-								}
-								onRows(checked);
-								toast.success("Строки проверены. Теперь выполните анализ по кабельной базе.");
-							} catch {
-								toast.error("Проверьте маркировки и номера страниц (1–50).");
-							}
-						}}>
+						disabled={locked || (rows.length === 0 && pages.length === 0)}
+						onClick={confirmRows}>
 						Строки и выполнение проверены
 					</Button>
 				</div>
