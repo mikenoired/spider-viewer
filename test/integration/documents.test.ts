@@ -11,6 +11,7 @@ import * as uploads from "@/lib/uploads.server";
 
 import { clearHistory } from "../../scripts/clear-history";
 import * as storage from "../../scripts/storage";
+const { getRemarkDetails, getRemarksData } = await import("@/lib/cable-map/remarks.server");
 const { addTaskAttachment, getTaskAttachments, downloadTaskAttachment } =
 	await import("@/lib/cable-map/task-attachments.server");
 const {
@@ -112,27 +113,101 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		expect(archive).not.toHaveBeenCalled();
 		expect(await getTaskAttachments(list.id)).toHaveLength(0);
 	});
-	it("gives the addressed user the exact remark in direct and older department notifications", async () => {
+	it("shows only the addressed remark, its comment and selected positions in direct and older notifications", async () => {
 		const list = await task();
 		const content = "Сверить монтажную отметку второй смены";
+		const comment = "Проверить отметки возле разъёмов";
+		const [firstCable, excludedCable, lastCable] = await db
+			.insert(schema.cables)
+			.values([
+				{
+					externalKey: "remark-cable-a",
+					cableLabel: "1HX98K176",
+					cableJournal: "Журнал А",
+					cableNumber: "12",
+				},
+				{ externalKey: "remark-cable-b", cableLabel: "1HX98K177" },
+				{ externalKey: "remark-cable-c", cableLabel: "1HX98K178" },
+			])
+			.returning();
+		await db
+			.insert(schema.cableListItems)
+			.values(
+				[firstCable, excludedCable, lastCable].map((cable) => ({ listId: list.id, cableId: cable.id }))
+			);
 		const remark = await createKanbanRemark(
-			{ listId: list.id, content, assignedDepartment: "skm", assignedUserId: mounting.id },
+			{
+				listId: list.id,
+				content,
+				comment,
+				cableIds: [firstCable.id, lastCable.id],
+				assignedDepartment: "skm",
+				assignedUserId: mounting.id,
+			},
 			master
 		);
-		await createTaskComment({ listId: list.id, content: "См. журнал второй смены" }, master);
+		await createTaskComment({ listId: list.id, content: "Данные об импорте второй смены" }, master);
 		const current = await getMyNotifications(mounting);
 		expect(current).toHaveLength(2);
-		expect(current.every((row) => row.remarkId === remark.id && row.remarkContent === content)).toBe(true);
+		const expected = {
+			content,
+			comment,
+			positions: [
+				{ id: firstCable.id, label: "1HX98K176", journal: "Журнал А", number: "12" },
+				{ id: lastCable.id, label: "1HX98K178", journal: "", number: "" },
+			],
+		};
+		for (const notification of current) {
+			expect(notification.remarkId).toBe(remark.id);
+			expect(await getRemarkDetails(notification.remarkId!, mounting)).toEqual(expected);
+		}
 
 		await db
 			.update(schema.notifications)
 			.set({ remarkId: null })
 			.where(sql`${schema.notifications.dedupeKey} like 'remark-event:%'`);
 		const older = await getMyNotifications(mounting);
-		expect(older.every((row) => row.remarkId === remark.id && row.remarkContent === content)).toBe(true);
+		expect(older).toHaveLength(2);
+		expect(older.every((row) => row.remarkId === remark.id)).toBe(true);
+		expect(await getRemarkDetails(remark.id, master)).toEqual(expected);
 		expect(await getMyNotifications(commissioning)).toEqual([]);
+		await expect(getRemarkDetails(remark.id, commissioning)).rejects.toThrow("Замечание недоступно");
+		expect((await getRemarksData(commissioning)).remarks.some((row) => row.id === remark.id)).toBe(false);
+		expect((await getKanbanTaskData(list.id, commissioning)).remarks).toEqual([]);
 		const taskData = await getKanbanTaskData(list.id, mounting);
-		expect(taskData.comments[0]?.content).toBe("См. журнал второй смены");
+		expect(taskData.comments[0]?.content).toBe("Данные об импорте второй смены");
+	});
+	it("opens a legacy single-cable remark and handles a remark without positions", async () => {
+		const list = await task();
+		const [cable] = await db
+			.insert(schema.cables)
+			.values({ externalKey: "legacy-remark-cable", cableLabel: "1HX98K180" })
+			.returning();
+		const [legacy] = await db
+			.insert(schema.remarks)
+			.values({
+				targetType: "cable",
+				targetId: cable.id,
+				listId: list.id,
+				content: "Старое замечание по кабелю",
+				createdByUserId: master.id,
+				assignedDepartment: "skm",
+			})
+			.returning();
+		expect(await getRemarkDetails(legacy.id, mounting)).toEqual({
+			content: legacy.content,
+			comment: null,
+			positions: [{ id: cable.id, label: "1HX98K180", journal: "", number: "" }],
+		});
+		const remark = await createKanbanRemark(
+			{ listId: list.id, content: "Замечание к списку", assignedUserId: mounting.id },
+			master
+		);
+		expect(await getRemarkDetails(remark.id, mounting)).toEqual({
+			content: "Замечание к списку",
+			comment: null,
+			positions: [],
+		});
 	});
 	it("attaches the original once and leaves cables and completion unchanged", async () => {
 		const list = await task();

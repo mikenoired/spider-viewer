@@ -27,6 +27,7 @@ import {
 	getCableExternalKey,
 	normalizeCableIdentityPart,
 } from "./import.server";
+import { remarkVisibility } from "./remarks.server";
 import type {
 	CreateKanbanRemarkInput,
 	CreateTaskCommentInput,
@@ -1332,7 +1333,7 @@ export async function createTaskComment(input: CreateTaskCommentInput, session: 
 export async function createKanbanRemark(input: CreateKanbanRemarkInput, session: AuthSession) {
 	const db = getDb();
 	const [list] = await db
-		.select({ id: priorityRoomLists.id })
+		.select({ status: priorityRoomLists.status })
 		.from(priorityRoomLists)
 		.where(eq(priorityRoomLists.id, input.listId))
 		.limit(1);
@@ -1366,32 +1367,30 @@ export async function createKanbanRemark(input: CreateKanbanRemarkInput, session
 			throw new Error("Получатель не относится к выбранному подразделению.");
 		}
 	}
-	const [remark] = await db
-		.insert(remarks)
-		.values({
-			targetType: selectedCableIds.length > 0 ? "cable" : "priority_list",
-			targetId: selectedCableIds[0] ?? input.listId,
-			listId: input.listId,
-			content: input.content,
-			stage: (
-				await db
-					.select({ status: priorityRoomLists.status })
-					.from(priorityRoomLists)
-					.where(eq(priorityRoomLists.id, input.listId))
-					.limit(1)
-			)[0]?.status,
-			assignedDepartment: input.assignedDepartment,
-			assignedUserId: input.assignedUserId,
-			createdByUserId: session.id,
-		})
-		.returning({ id: remarks.id });
-	if (!remark) throw new Error("Не удалось создать замечание.");
-	if (selectedCableIds.length > 0) {
-		await db
-			.insert(remarkCableItems)
-			.values(selectedCableIds.map((cableId) => ({ remarkId: remark.id, cableId })))
-			.onConflictDoNothing();
-	}
+	const remark = await db.transaction(async (tx) => {
+		const [created] = await tx
+			.insert(remarks)
+			.values({
+				targetType: selectedCableIds.length > 0 ? "cable" : "priority_list",
+				targetId: selectedCableIds[0] ?? input.listId,
+				listId: input.listId,
+				content: input.content,
+				comment: input.comment || null,
+				stage: list.status,
+				assignedDepartment: input.assignedDepartment,
+				assignedUserId: input.assignedUserId,
+				createdByUserId: session.id,
+			})
+			.returning({ id: remarks.id });
+		if (!created) throw new Error("Не удалось создать замечание.");
+		if (selectedCableIds.length > 0) {
+			await tx
+				.insert(remarkCableItems)
+				.values(selectedCableIds.map((cableId) => ({ remarkId: created.id, cableId })))
+				.onConflictDoNothing();
+		}
+		return created;
+	});
 
 	const event = await addTaskEvent(
 		input.listId,
@@ -1543,7 +1542,11 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 					.where(eq(taskEvents.listId, listId))
 					.orderBy(asc(taskEvents.createdAt))
 			: Promise.resolve([]),
-		db.select().from(remarks).where(eq(remarks.listId, listId)).orderBy(desc(remarks.createdAt)),
+		db
+			.select()
+			.from(remarks)
+			.where(and(eq(remarks.listId, listId), session ? remarkVisibility(session) : undefined))
+			.orderBy(desc(remarks.createdAt)),
 		db
 			.select({
 				id: priorityRoomLists.id,
@@ -1650,7 +1653,7 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 export async function getMyNotifications(session: AuthSession) {
 	const db = getDb();
 	const rows = await db
-		.select({ notification: notifications, remarkContent: remarks.content, remarkId: remarks.id })
+		.select({ notification: notifications, remarkId: remarks.id })
 		.from(notifications)
 		.leftJoin(
 			taskEvents,
@@ -1666,16 +1669,16 @@ export async function getMyNotifications(session: AuthSession) {
 			remarks,
 			and(
 				eq(remarks.listId, notifications.listId),
+				remarkVisibility(session),
 				sql`${remarks.id}::text = coalesce(${notifications.remarkId}::text, ${taskEvents.payload}->>'remarkId')`
 			)
 		)
 		.where(eq(notifications.userId, session.id))
 		.orderBy(desc(notifications.createdAt))
 		.limit(50);
-	return rows.map(({ notification, remarkContent, remarkId }) => ({
+	return rows.map(({ notification, remarkId }) => ({
 		...notification,
-		remarkId: remarkId ?? notification.remarkId,
-		remarkContent,
+		remarkId,
 		createdAt: notification.createdAt.toISOString(),
 		readAt: notification.readAt?.toISOString() ?? null,
 	}));

@@ -300,7 +300,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 
 	it("keeps independent Kanban lists available for remarks", async () => {
 		const card = await list();
-		const data = await getRemarksData();
+		const data = await getRemarksData(master);
 		expect(data.targets.some((target) => target.type === "priority_list" && target.id === card.id)).toBe(
 			true
 		);

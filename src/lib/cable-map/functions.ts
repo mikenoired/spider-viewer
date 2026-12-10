@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 
 import { requireRole, requireSession } from "@/lib/auth/guards";
 import { canEditProgress, canViewAudit } from "@/lib/auth/shared";
@@ -151,10 +152,18 @@ export const getTaskRecipients = createServerFn({ method: "GET" }).handler(async
 });
 
 export const getRemarksData = createServerFn({ method: "GET" }).handler(async () => {
-	await requireSession();
+	const session = await requireSession();
 	const { getRemarksData: getData } = await import("./remarks.server");
-	return getData();
+	return getData(session);
 });
+
+export const getRemarkDetails = createServerFn({ method: "GET" })
+	.inputValidator(z.uuid())
+	.handler(async ({ data }) => {
+		const session = await requireSession();
+		const { getRemarkDetails: getDetails } = await import("./remarks.server");
+		return getDetails(data, session);
+	});
 
 export const createRemark = createServerFn({ method: "POST" })
 	.inputValidator(createRemarkSchema)

@@ -1,6 +1,6 @@
 "use client";
 
-import { Link, useRouter } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { CheckIcon, LoaderCircleIcon, MessageSquarePlusIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -11,6 +11,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { createRemark, updateRemarkStatus } from "@/lib/cable-map/functions";
 import type { RemarksData, RemarkTargetType } from "@/lib/cable-map/shared";
+
+import { RemarkDetails } from "./remark-details";
 
 const targetLabels: Record<RemarkTargetType, string> = {
 	cable: "Кабель",
@@ -154,18 +156,7 @@ export function RemarksPanel({ data, canManage }: { data: RemarksData; canManage
 										{remark.status === "open" ? "Открыто" : "Решено"}
 									</Badge>
 								</div>
-								<details className="mt-3 text-sm">
-									<summary className="cursor-pointer font-medium">Текст замечания</summary>
-									<p className="mt-2 break-words whitespace-pre-wrap">{remark.content}</p>
-									{remark.listId ? (
-										<Link
-											to="/app"
-											hash={`kanban-task-${remark.listId}`}
-											className="mt-2 inline-block font-medium text-primary underline-offset-4 hover:underline">
-											Открыть карточку и комментарии
-										</Link>
-									) : null}
-								</details>
+								<RemarkDetails remarkId={remark.id} label="Текст замечания" className="mt-3 text-sm" />
 								{canManage ? (
 									<Button
 										type="button"

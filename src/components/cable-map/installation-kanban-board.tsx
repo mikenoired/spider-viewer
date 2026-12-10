@@ -28,6 +28,7 @@ import {
 	taskPriorities,
 } from "@/lib/cable-map/shared";
 
+import { RemarkDetails } from "./remark-details";
 import { TaskAttachments } from "./task-attachments";
 
 const columns: Array<{
@@ -193,6 +194,7 @@ function TaskDialog({
 	const [recipients, setRecipients] = useState<Awaited<ReturnType<typeof getTaskRecipients>>>([]);
 	const [comment, setComment] = useState("");
 	const [remark, setRemark] = useState("");
+	const [remarkComment, setRemarkComment] = useState("");
 	const [selectedCableIds, setSelectedCableIds] = useState<string[]>([]);
 	const [applyToAll, setApplyToAll] = useState(false);
 	const [rejectedCableIds, setRejectedCableIds] = useState<string[]>([]);
@@ -241,11 +243,13 @@ function TaskDialog({
 					cableIds: selectedCableIds,
 					applyToAll,
 					content: remark,
+					comment: remarkComment,
 					assignedDepartment: department,
 					assignedUserId: assignedUserId || undefined,
 				},
 			});
 			setRemark("");
+			setRemarkComment("");
 			await refresh();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось создать замечание.");
@@ -421,6 +425,15 @@ function TaskDialog({
 								onChange={(event) => setRemark(event.target.value)}
 								placeholder="Опишите проблему"
 							/>
+							<label className="grid gap-1 text-sm">
+								<span>Комментарий к замечанию (необязательно)</span>
+								<textarea
+									className="min-h-16 rounded-md border bg-background p-2"
+									maxLength={4000}
+									value={remarkComment}
+									onChange={(event) => setRemarkComment(event.target.value)}
+								/>
+							</label>
 							<div className="grid gap-2 sm:grid-cols-3">
 								<label className="flex items-center gap-2 text-sm">
 									<input
@@ -484,7 +497,8 @@ function TaskDialog({
 							</Button>
 							{task.remarks.map((item) => (
 								<div key={item.id} className="rounded border p-2 text-sm">
-									{item.content}
+									<p className="whitespace-pre-wrap">{item.content}</p>
+									{item.comment ? <p className="mt-1 whitespace-pre-wrap">{item.comment}</p> : null}
 									{item.cableIds.length > 0 ? (
 										<div className="text-muted-foreground">Позиций: {item.cableIds.length}</div>
 									) : null}
@@ -678,28 +692,22 @@ export function InstallationKanbanBoard({
 						<div className="mt-2 grid gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
 							<div className="font-medium">Уведомления</div>
 							{notifications.slice(0, 5).map((notification) => {
+								if (notification.type === "remark_assigned") {
+									return notification.remarkId ? (
+										<RemarkDetails
+											key={notification.id}
+											remarkId={notification.remarkId}
+											label={notification.message}
+											className="rounded border bg-background p-2"
+										/>
+									) : (
+										<div key={notification.id}>Замечание недоступно.</div>
+									);
+								}
+
 								const target = notification.listId
 									? lists.find((list) => list.id === notification.listId)
 									: null;
-
-								if (notification.remarkContent) {
-									return (
-										<details key={notification.id} className="rounded border bg-background p-2">
-											<summary className="cursor-pointer font-medium">{notification.message}</summary>
-											<p className="mt-2 break-words whitespace-pre-wrap">{notification.remarkContent}</p>
-											{target ? (
-												<Button
-													type="button"
-													size="sm"
-													variant="outline"
-													className="mt-2"
-													onClick={() => setSelectedList(target)}>
-													Открыть карточку и комментарии
-												</Button>
-											) : null}
-										</details>
-									);
-								}
 
 								return target ? (
 									<Button

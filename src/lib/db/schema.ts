@@ -591,6 +591,7 @@ export const remarks = pgTable(
 		targetType: remarkTargetTypeEnum("target_type").notNull(),
 		targetId: uuid("target_id").notNull(),
 		content: text("content").notNull(),
+		comment: text("comment"),
 		listId: uuid("list_id").references(() => priorityRoomLists.id, { onDelete: "set null" }),
 		assignedDepartment: userDepartmentEnum("assigned_department"),
 		assignedUserId: uuid("assigned_user_id").references(() => users.id, { onDelete: "set null" }),
