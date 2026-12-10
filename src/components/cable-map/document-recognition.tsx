@@ -52,6 +52,7 @@ export function DocumentRecognition({
 	const [message, setMessage] = useState("");
 	const [running, setRunning] = useState(false);
 	const [rotation, setRotation] = useState("auto");
+	const [engine, setEngine] = useState<"paddle" | "tesseract">("paddle");
 	const [reviewBusy, setReviewBusy] = useState(false);
 	const [originalPage, setOriginalPage] = useState(1);
 	const [expandedRow, setExpandedRow] = useState<number | null>(null);
@@ -86,8 +87,10 @@ export function DocumentRecognition({
 					setMessage(text);
 				},
 				abort.signal,
-				rotation === "auto" ? null : Number(rotation)
+				rotation === "auto" ? null : Number(rotation),
+				engine
 			);
+			abort.signal.throwIfAborted();
 			setMessage(
 				cached
 					? "Открыт сохранённый черновик. Проверьте строки перед новым анализом базы."
@@ -108,7 +111,17 @@ export function DocumentRecognition({
 		}
 	}
 	function update(index: number, key: keyof typeof columns, value: string) {
-		setRows((previous) => previous.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
+		setRows((previous) =>
+			previous.map((row, i) =>
+				i === index
+					? {
+							...row,
+							[key]: value,
+							...(key === "cableLabel" || key === "cableNumber" ? { identityAmbiguous: false } : {}),
+						}
+					: row
+			)
+		);
 		onRows(null);
 	}
 	const pageProgress = totalPages === null ? null : Math.floor((pages.length / totalPages) * 100);
@@ -121,6 +134,15 @@ export function DocumentRecognition({
 					<Button type="button" disabled={locked} onClick={() => void recognize()}>
 						Распознать PDF / скан
 					</Button>
+					<select
+						aria-label="Движок распознавания"
+						className="rounded border bg-background px-2"
+						value={engine}
+						disabled={disabled || running || reviewBusy}
+						onChange={(event) => setEngine(event.target.value === "tesseract" ? "tesseract" : "paddle")}>
+						<option value="paddle">PaddleOCR</option>
+						<option value="tesseract">Tesseract</option>
+					</select>
 					<select
 						aria-label="Поворот скана"
 						className="h-9 rounded-md border bg-background px-2 text-sm"
@@ -177,11 +199,12 @@ export function DocumentRecognition({
 									{pages.map((page) => (
 										<option key={page.page} value={page.page}>
 											Страница {page.page}
-											{page.error || !page.rows.length ? " — проверьте" : ""}
+											{page.error || page.layoutWarning || !page.rows.length ? " — проверьте" : ""}
 										</option>
 									))}
 								</select>
 								{original.error ? <p className="text-destructive">{original.error}</p> : null}
+								{original.layoutWarning ? <p>{original.layoutWarning}</p> : null}
 								{original.preview ? (
 									<img
 										loading="lazy"
@@ -196,9 +219,9 @@ export function DocumentRecognition({
 							</div>
 						</details>
 					)}
-					{pages.some((page) => page.error || page.rows.length === 0) ? (
+					{pages.some((page) => page.error || page.layoutWarning || page.rows.length === 0) ? (
 						<p className="text-sm text-muted-foreground">
-							На некоторых страницах строки не найдены. Проверьте оригинал и добавьте пропущенные строки.
+							На некоторых страницах нужна сверка строк или первого столбца. Откройте оригинал.
 						</p>
 					) : null}
 				</>
@@ -219,7 +242,7 @@ export function DocumentRecognition({
 			{!running && rows.length > 0 ? (
 				<div className="grid min-w-0 gap-2">
 					<p className="text-sm text-muted-foreground">
-						Строк: {rows.length}. Отметка «Выполнен» означает готовность 100%.
+						Строк: {rows.length}. Подтверждённые отметки можно передать куратору на приёмку.
 					</p>
 					<div className="max-h-96 overflow-auto rounded-md border">
 						<table className="w-full table-fixed text-sm">
@@ -242,7 +265,10 @@ export function DocumentRecognition({
 							{rows.map((row, index) => (
 								<tbody key={index} className="border-t">
 									<tr>
-										<td className="px-2 text-muted-foreground tabular-nums">{row.page}</td>
+										<td className="px-2 text-muted-foreground tabular-nums">
+											{row.page}
+											{row.sourceRow ? ` / ${row.sourceRow}` : ""}
+										</td>
 										<td className="px-2 py-1">
 											<Input
 												aria-label={`Маркировка / KKS, строка ${index + 1}`}
@@ -263,12 +289,34 @@ export function DocumentRecognition({
 													onChange={(event) => {
 														const completed = event.target.checked;
 														setRows((previous) =>
-															previous.map((item, i) => (i === index ? { ...item, completed } : item))
+															previous.map((item, i) =>
+																i === index ? { ...item, completed, markIssue: undefined } : item
+															)
 														);
 														onRows(null);
 													}}
 												/>
 											</label>
+											{row.markIssue ? (
+												<div className="text-xs text-amber-700">
+													<span title={row.markIssue}>Проверить плюс</span>
+													<Button
+														type="button"
+														size="sm"
+														variant="ghost"
+														disabled={locked}
+														onClick={() => {
+															setRows((previous) =>
+																previous.map((item, i) =>
+																	i === index ? { ...item, completed: false, markIssue: undefined } : item
+																)
+															);
+															onRows(null);
+														}}>
+														Плюса нет
+													</Button>
+												</div>
+											) : null}
 										</td>
 										<td className="pr-1">
 											<div className="flex items-center justify-end">
@@ -364,10 +412,20 @@ export function DocumentRecognition({
 					</Button>
 					<Button
 						type="button"
-						disabled={running || reviewBusy || disabled || rows.length === 0}
+						disabled={running || reviewBusy || disabled || (rows.length === 0 && pages.length === 0)}
 						onClick={() => {
 							try {
 								const checked = rows.map((row) => documentCableRowSchema.parse(row));
+								for (const page of pages) {
+									if (page.error || page.rows.length === 0)
+										checked.push(
+											documentCableRowSchema.parse({
+												page: page.page,
+												sourceRow: 1,
+												sourceText: "Страница не распознана",
+											})
+										);
+								}
 								onRows(checked);
 								toast.success("Строки проверены. Теперь выполните анализ по кабельной базе.");
 							} catch {

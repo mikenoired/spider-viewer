@@ -84,7 +84,7 @@ function getActions(list: PriorityRoomListView, session: AuthSession): ActionIte
 		list.status === "in_progress" &&
 		list.responsibleLogin === session.login
 	)
-		return [{ action: "complete" as const, label: "Отметить выполненной" }];
+		return [{ action: "complete" as const, label: "Передать смонтированные кабели куратору" }];
 	if ((session.department === "tai" || session.department === "curator") && list.status === "curator_review")
 		return [
 			{ action: "confirm" as const, label: "Подтвердить" },
@@ -327,43 +327,16 @@ function TaskDialog({
 						) : null}
 						<section className="grid gap-2">
 							<h3 className="font-medium">Кабели ({task.items.length})</h3>
-							<div className="max-h-56 overflow-auto rounded border">
-								<table className="w-full text-xs">
-									<thead>
-										<tr className="border-b text-left">
-											<th className="p-2">Готово</th>
-											<th className="p-2">Кабель</th>
-											<th className="p-2">Журнал / номер</th>
-											<th className="p-2">Прогресс</th>
-										</tr>
-									</thead>
-									<tbody>
-										{task.items.map((item) => (
-											<tr key={item.id} className="border-b last:border-0">
-												<td className="p-2">
-													{session.department === "skm" && task.list.status === "in_progress" ? (
-														<input
-															type="checkbox"
-															checked={item.isCompleted}
-															disabled={pending}
-															onChange={(event) => void setItemCompleted(item.cableId, event.target.checked)}
-														/>
-													) : item.isCompleted ? (
-														"✓"
-													) : (
-														"—"
-													)}
-												</td>
-												<td className="p-2">{item.cableLabel}</td>
-												<td className="p-2">
-													{item.cableJournal} {item.cableNumber}
-												</td>
-												<td className="p-2">{item.progress}%</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
+							<CableGroups
+								items={task.items}
+								pending={pending}
+								canEdit={
+									task.list.status === "in_progress" &&
+									(session.role === "super-admin" ||
+										(session.department === "skm" && task.list.responsibleUserId === session.id))
+								}
+								onChange={setItemCompleted}
+							/>
 						</section>
 						{(session.department === "tai" ||
 							session.department === "curator" ||
@@ -509,32 +482,43 @@ function TaskDialog({
 								</div>
 							))}
 						</section>
-						<section className="grid gap-2">
-							<h3 className="font-medium">История</h3>
-							{task.events.map((item) => (
-								<div
-									key={item.id}
-									className="flex items-start justify-between gap-2 text-sm text-muted-foreground">
-									<span>
-										{new Date(item.createdAt).toLocaleString("ru-RU")} — {item.message}
-										{item.revertedAt ? " (отменено)" : ""}
-									</span>
-									{session.role === "super-admin" &&
-									!item.revertedAt &&
-									item.eventType !== "created" &&
-									item.eventType !== "revert" ? (
-										<Button
-											type="button"
-											size="sm"
-											variant="ghost"
-											disabled={pending}
-											onClick={() => void revertEvent(item.id)}>
-											Отменить
-										</Button>
-									) : null}
-								</div>
-							))}
-						</section>
+						{session.role === "super-admin" ? (
+							<section className="grid gap-2">
+								<h3 className="font-medium">История</h3>
+								{task.events.map((item) => (
+									<div
+										key={item.id}
+										className="flex items-start justify-between gap-2 text-sm text-muted-foreground">
+										<span>
+											{new Date(item.createdAt).toLocaleString("ru-RU")} — {item.message}
+											{item.revertedAt ? " (отменено)" : ""}
+										</span>
+										{session.role === "super-admin" &&
+										!item.revertedAt &&
+										item.eventType !== "created" &&
+										[
+											"accept",
+											"complete",
+											"confirm",
+											"return",
+											"move",
+											"item_completion",
+											"split",
+											"split_created",
+										].includes(item.eventType) ? (
+											<Button
+												type="button"
+												size="sm"
+												variant="ghost"
+												disabled={pending}
+												onClick={() => void revertEvent(item.id)}>
+												Отменить
+											</Button>
+										) : null}
+									</div>
+								))}
+							</section>
+						) : null}
 					</div>
 				) : (
 					<div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -544,6 +528,73 @@ function TaskDialog({
 				)}
 			</DialogContent>
 		</Dialog>
+	);
+}
+
+type GroupedCable = Awaited<ReturnType<typeof getKanbanTaskData>>["items"][number];
+
+function CableGroups({
+	items,
+	pending,
+	canEdit,
+	onChange,
+}: {
+	items: GroupedCable[];
+	pending: boolean;
+	canEdit: boolean;
+	onChange: (id: string, value: boolean) => Promise<void>;
+}) {
+	const floors = new Map<string, { order: number; rooms: Map<string, GroupedCable[]> }>();
+	for (const item of items) {
+		const level = item.level || "Этаж не определён";
+		const floor = floors.get(level) ?? { order: item.levelOrder, rooms: new Map<string, GroupedCable[]>() };
+		floors.set(level, floor);
+		const room = item.room || "Помещение не определено";
+		const cables = floor.rooms.get(room) ?? [];
+		cables.push(item);
+		floor.rooms.set(room, cables);
+	}
+	return (
+		<div className="max-h-80 overflow-auto rounded border">
+			{[...floors]
+				.sort((a, b) => b[1].order - a[1].order || a[0].localeCompare(b[0], "ru"))
+				.map(([level, floor]) => (
+					<details key={level} className="border-b px-2 py-1">
+						<summary className="cursor-pointer">
+							Этаж {level} · {floor.rooms.size} помещ.
+						</summary>
+						{[...floor.rooms]
+							.sort(([a], [b]) => a.localeCompare(b, "ru", { numeric: true }))
+							.map(([room, cables]) => (
+								<details key={room} className="ml-3 py-1">
+									<summary className="cursor-pointer">
+										Помещение {room} · {cables.length} каб.
+									</summary>
+									<ul className="pl-4">
+										{cables.map((item) => (
+											<li key={item.id} className="flex flex-wrap gap-2 border-b py-1 text-sm">
+												{canEdit ? (
+													<input
+														type="checkbox"
+														checked={item.isCompleted}
+														disabled={pending}
+														aria-label={`Выполнено монтажем, ${item.cableLabel}`}
+														onChange={(event) => void onChange(item.cableId, event.target.checked)}
+													/>
+												) : null}
+												<b>{item.cableLabel}</b>
+												<span>
+													{item.cableJournal} {item.cableNumber}
+												</span>
+												{item.isCompleted ? <span>Выполнено монтажем</span> : null}
+											</li>
+										))}
+									</ul>
+								</details>
+							))}
+					</details>
+				))}
+		</div>
 	);
 }
 

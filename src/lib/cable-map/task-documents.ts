@@ -50,7 +50,10 @@ const field = z.string().trim().max(500).default("");
 export const documentCableRowSchema = z.object({
 	page: z.number().int().min(1).max(50),
 	completed: z.boolean().default(false),
-	cableLabel: z.string().trim().min(1).max(200),
+	identityAmbiguous: z.boolean().optional(),
+	markIssue: z.string().max(200).optional(),
+	sourceRow: z.number().int().positive().max(100_000).optional(),
+	cableLabel: z.string().trim().max(200),
 	cableNumber: field,
 	fromRoom: field,
 	toRoom: field,
@@ -64,14 +67,27 @@ export const documentCableRowSchema = z.object({
 });
 export const documentCableRowsSchema = z.array(documentCableRowSchema).min(1).max(5000);
 export type DocumentCableRow = z.infer<typeof documentCableRowSchema>;
+export type DocumentRowError = {
+	rowIndex: number | null;
+	sheetName?: string;
+	reason: string;
+	kind: "identity" | "mark";
+};
 
 // Equipment KKS (e.g. 1HX98) is not a cable marking (1HX98K176 or 1HX48-01).
+export function findDocumentCableLabels(text: string) {
+	return (
+		text
+			.toUpperCase()
+			.match(
+				/(?<![A-ZА-ЯЁ0-9])[1-9][A-ZА-ЯЁ0-9]{2,}?(?:[KК]\d{2,}[A-ZА-Я]?|-\d+[A-ZА-Я]?)(?![A-ZА-Я0-9])/g
+			) ?? []
+	);
+}
+
 export function extractDocumentCableRows(text: string, page: number): DocumentCableRow[] {
 	return text.split(/\r?\n/).flatMap((line) => {
-		const labels =
-			line
-				.toUpperCase()
-				.match(/[1-9][A-ZА-ЯЁ0-9]{2,}?(?:[KК]\d{2,}[A-ZА-Я]?|-\d+[A-ZА-Я]?)(?![A-ZА-Я0-9])/g) ?? [];
+		const labels = findDocumentCableLabels(line);
 		return [...new Set(labels)].map((cableLabel) =>
 			documentCableRowSchema.parse({
 				page,

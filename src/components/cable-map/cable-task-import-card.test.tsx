@@ -1,15 +1,14 @@
-import { afterEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import * as documentOcr from "@/lib/cable-map/document-ocr";
+import * as cachedOcr from "@/lib/cable-map/document-ocr-cache";
+
 const { documentCableRowSchema } = await import("@/lib/cable-map/task-documents");
 const reread = mock(async () => ({ preview: "data:image/png;base64,AA==", labels: ["1HX98K173"] }));
-const recognizeDocument = mock(
-	async (
-		_file: File,
-		onPage: (page: unknown) => void,
-		onProgress: (message: string, total?: number) => void
-	) => {
+const recognizeDocument = mock<typeof documentOcr.recognizeTaskDocument>(
+	async (_file, onPage, onProgress) => {
 		onProgress("Подготовка страниц PDF", 1);
 		onPage({
 			page: 1,
@@ -21,10 +20,19 @@ const recognizeDocument = mock(
 		});
 	}
 );
-mock.module("@/lib/cable-map/document-ocr", () => ({
-	recognizeTaskDocument: recognizeDocument,
-	rereadDocumentRow: reread,
-}));
+let cacheSpy: ReturnType<typeof spyOn<typeof cachedOcr, "recognizeCachedTaskDocument">>;
+let recognizeSpy: ReturnType<typeof spyOn<typeof documentOcr, "recognizeTaskDocument">>;
+let rereadSpy: ReturnType<typeof spyOn<typeof documentOcr, "rereadDocumentRow">>;
+beforeEach(() => {
+	cacheSpy = spyOn(cachedOcr, "recognizeCachedTaskDocument").mockImplementation(
+		async (_owner, file, onPage, onProgress, signal, rotation, engine) => {
+			await documentOcr.recognizeTaskDocument(file, onPage, onProgress, signal, rotation, engine);
+			return false;
+		}
+	);
+	recognizeSpy = spyOn(documentOcr, "recognizeTaskDocument").mockImplementation(recognizeDocument);
+	rereadSpy = spyOn(documentOcr, "rereadDocumentRow").mockImplementation(reread);
+});
 const analyzeCableTaskList = mock();
 const attach = mock(async (_request: { data: FormData }) => ({ id: "event-id", reused: false }));
 mock.module("@tanstack/react-router", () => ({ useRouter: () => ({ invalidate: mock() }) }));
@@ -41,6 +49,9 @@ const { CableTaskImportCard } = await import("./cable-task-import-card");
 const { TaskAttachments } = await import("./task-attachments");
 afterEach(() => {
 	cleanup();
+	cacheSpy?.mockRestore();
+	recognizeSpy?.mockRestore();
+	rereadSpy?.mockRestore();
 	mock.clearAllMocks();
 });
 

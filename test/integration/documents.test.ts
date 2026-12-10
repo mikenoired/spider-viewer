@@ -13,7 +13,7 @@ import { clearHistory } from "../../scripts/clear-history";
 import * as storage from "../../scripts/storage";
 const { addTaskAttachment, getTaskAttachments, downloadTaskAttachment } =
 	await import("@/lib/cable-map/task-attachments.server");
-const { analyzeCableTaskListFromFormData, importCableTaskListFromFormData } =
+const { analyzeCableTaskListFromFormData, importCableTaskListFromFormData, transitionKanbanTask } =
 	await import("@/lib/cable-map/task-workflow.server");
 const testUrl = process.env.APP_TEST_DATABASE_URL;
 
@@ -109,7 +109,11 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		const list = await task();
 		const result = await addTaskAttachment(data(list.id.toUpperCase()), mounting);
 		expect(result.reused).toBe(false);
-		expect(await addTaskAttachment(data(list.id), mounting)).toEqual({ id: result.id, reused: true });
+		expect(await addTaskAttachment(data(list.id), mounting)).toEqual({
+			id: result.id,
+			reused: true,
+			report: null,
+		});
 		const attachments = await getTaskAttachments(list.id);
 		expect(attachments).toHaveLength(1);
 		expect(attachments[0]).not.toHaveProperty("objectKey");
@@ -166,7 +170,7 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		expect((await db.select().from(schema.cableListItems))[0]?.importedProgress).toBeNull();
 		expect((await importCableTaskListFromFormData(form, mounting)).id).toBe(result.id);
 	});
-	it("applies reviewed completion to new and existing cards without resetting other progress", async () => {
+	it("records mounting separately from canonical progress and applies 100% after acceptance", async () => {
 		const inserted = await db
 			.insert(schema.cables)
 			.values(
@@ -195,37 +199,106 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 		const created = await importCableTaskListFromFormData(form, mounting);
 		let items = await db.select().from(schema.cableListItems);
 		expect(items.filter((item) => item.isCompleted)).toHaveLength(1);
-		expect((await db.select().from(schema.cables)).map((cable) => cable.progress).sort()).toEqual([100, 30]);
+		expect((await db.select().from(schema.cables)).map((cable) => cable.progress).sort()).toEqual([30, 30]);
 		form.set("listId", created.id);
 		form.set("reviewedRows", JSON.stringify([{ page: 1, cableLabel: "1HX98K177", completed: true }]));
 		await addTaskAttachment(form, mounting);
 		items = await db.select().from(schema.cableListItems);
 		expect(items.every((item) => item.isCompleted)).toBe(true);
-		expect((await db.select().from(schema.cables)).every((cable) => cable.progress === 100)).toBe(true);
+		expect((await db.select().from(schema.cables)).every((cable) => cable.progress === 30)).toBe(true);
 		expect(await getTaskAttachments(created.id)).toHaveLength(1);
 		// Reimport the same original with updated review reuses the card.
 		expect((await importCableTaskListFromFormData(form, mounting)).id).toBe(created.id);
 		expect(await db.select().from(schema.priorityRoomLists)).toHaveLength(1);
+		await transitionKanbanTask({ listId: created.id, action: "complete" }, mounting);
+		await transitionKanbanTask({ listId: created.id, action: "confirm" }, master);
+		expect((await db.select().from(schema.cables)).every((cable) => cable.progress === 100)).toBe(true);
 	});
-	it("rejects unmatched attachment rows without partially completing valid rows", async () => {
-		const [cable] = await db
+	it("hands off only mounted cables and retains original and pending cable", async () => {
+		const [ready, pending] = await db
 			.insert(schema.cables)
-			.values({ externalKey: "atomic", cableLabel: "1HX98K176", fromRoom: "A", toRoom: "B", progress: 30 })
+			.values([
+				{ externalKey: "ready", cableLabel: "1HX98K181", fromRoom: "A101", toRoom: "", progress: 30 },
+				{ externalKey: "pending", cableLabel: "1HX98K182", fromRoom: "A102", toRoom: "", progress: 20 },
+			])
+			.returning();
+		const form = data();
+		form.set("stage", "in_progress");
+		form.set(
+			"reviewedRows",
+			JSON.stringify([
+				{ page: 1, cableLabel: "1HX98K181", completed: true },
+				{ page: 1, cableLabel: "1HX98K182" },
+			])
+		);
+		const original = await importCableTaskListFromFormData(form, mounting);
+		const child = await transitionKanbanTask({ listId: original.id, action: "complete" }, mounting);
+		expect(child.id).not.toBe(original.id);
+		expect(child.status).toBe("curator_review");
+		expect(
+			(
+				await db.select().from(schema.cableListItems).where(eq(schema.cableListItems.listId, original.id))
+			).map((i) => i.cableId)
+		).toEqual([pending.id]);
+		expect(
+			(await db.select().from(schema.cableListItems).where(eq(schema.cableListItems.listId, child.id))).map(
+				(i) => i.cableId
+			)
+		).toEqual([ready.id]);
+		expect((await db.select().from(schema.cables).where(eq(schema.cables.id, ready.id)))[0]?.progress).toBe(
+			30
+		);
+		await transitionKanbanTask({ listId: child.id, action: "confirm" }, master);
+		expect((await db.select().from(schema.cables).where(eq(schema.cables.id, ready.id)))[0]?.progress).toBe(
+			100
+		);
+		expect((await db.select().from(schema.cables).where(eq(schema.cables.id, pending.id)))[0]?.progress).toBe(
+			20
+		);
+	});
+
+	it("reports unmatched attachment rows and applies only exact matches", async () => {
+		const [cable, uncertain] = await db
+			.insert(schema.cables)
+			.values([
+				{ externalKey: "atomic", cableLabel: "1HX98K176", fromRoom: "A", toRoom: "B", progress: 30 },
+				{ externalKey: "uncertain", cableLabel: "1HX98K177", fromRoom: "A", toRoom: "B", progress: 30 },
+			])
 			.returning();
 		const list = await task();
-		await db.insert(schema.cableListItems).values({ listId: list.id, cableId: cable!.id });
+		await db
+			.insert(schema.cableListItems)
+			.values([cable, uncertain].map((item) => ({ listId: list.id, cableId: item.id })));
 		const form = data(list.id);
 		form.set(
 			"reviewedRows",
 			JSON.stringify([
 				{ page: 1, cableLabel: "1HX98K176", completed: true },
-				{ page: 1, cableLabel: "1HX98K999", completed: true },
+				{ page: 1, sourceRow: 7, cableLabel: "1HX98K999", completed: true },
+				{
+					page: 1,
+					sourceRow: 8,
+					cableLabel: "1HX98K177",
+					completed: true,
+					markIssue: "Плюс на границе строк",
+				},
 			])
 		);
-		await expect(addTaskAttachment(form, mounting)).rejects.toThrow("не сопоставлены");
+		const result = await addTaskAttachment(form, mounting);
+		expect(result.report).toMatchObject({
+			recognized: 2,
+			errors: [
+				{ rowIndex: 7, sheetName: "Страница 1", kind: "identity" },
+				{ rowIndex: 8, sheetName: "Страница 1", kind: "mark" },
+			],
+		});
 		expect((await db.select().from(schema.cables))[0]?.progress).toBe(30);
-		expect((await db.select().from(schema.cableListItems))[0]?.isCompleted).toBe(false);
-		expect(await getTaskAttachments(list.id)).toHaveLength(0);
+		expect(
+			(await db.select().from(schema.cableListItems))
+				.filter((row) => row.isCompleted)
+				.map((row) => row.cableId)
+		).toEqual([cable.id]);
+		expect(await getTaskAttachments(list.id)).toHaveLength(1);
 	});
 
 	it("rejects oversized row collections before schema error expansion and archiving", async () => {
@@ -288,8 +361,20 @@ describe.skipIf(!testUrl)("PDF and scan Kanban operations with PostgreSQL", () =
 	it("keeps attachments after audit history is cleared and hides orphaned archive attempts", async () => {
 		const list = await task();
 		await addTaskAttachment(data(list.id), mounting);
+		await db.insert(schema.accountActionLogs).values({
+			accountId: mounting.id,
+			accountLogin: mounting.login,
+			action: "attachKanbanFile",
+			outcome: "succeeded",
+		});
 		await clearHistory(client, true, async () => ({ key: "test-backup", sha256: "test", bytes: 1 }));
 		expect(await getTaskAttachments(list.id)).toHaveLength(1);
+		expect(
+			await db
+				.select()
+				.from(schema.accountActionLogs)
+				.where(eq(schema.accountActionLogs.accountId, mounting.id))
+		).toHaveLength(1);
 		await db.delete(schema.priorityRoomLists).where(eq(schema.priorityRoomLists.id, list.id));
 		expect(await getTaskAttachments(list.id)).toHaveLength(0);
 	});

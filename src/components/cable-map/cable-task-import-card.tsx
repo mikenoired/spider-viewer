@@ -270,6 +270,23 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 								<Badge variant="outline">Связи с расхождениями: {analysis.warnings.length}</Badge>
 							) : null}
 						</div>
+						{analysis.rowErrors?.length ? (
+							<details className="rounded border p-2" open>
+								<summary className="cursor-pointer">
+									Ошибки распознавания · {analysis.rowErrors.length}
+								</summary>
+								<ul className="max-h-56 overflow-auto pl-2">
+									{analysis.rowErrors.map((row, index) => (
+										<li key={index}>
+											{row.sheetName ? `${row.sheetName}, ` : ""}
+											{row.rowIndex === null ? "строка не определена" : `строка ${row.rowIndex}`} —{" "}
+											{row.kind === "mark" ? "Плюс" : "ККС / номер"}: {row.reason}
+										</li>
+									))}
+								</ul>
+							</details>
+						) : null}
+
 						{analysis.warnings.length > 0 ? (
 							<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
 								<p className="font-medium">

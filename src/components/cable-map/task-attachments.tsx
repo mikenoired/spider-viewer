@@ -27,6 +27,7 @@ export function TaskAttachments({
 	attachments: Array<{ id: string; fileName: string; sizeBytes: number }>;
 	onChange: () => Promise<void>;
 }) {
+	const [report, setReport] = useState<Awaited<ReturnType<typeof attachKanbanFile>>["report"]>(null);
 	const [pending, setPending] = useState(false);
 	const [file, setFile] = useState<File | null>(null);
 	const [recognize, setRecognize] = useState(true);
@@ -43,6 +44,7 @@ export function TaskAttachments({
 			data.set("file", file);
 			if (recognize && rows) data.set("reviewedRows", JSON.stringify(rows));
 			const result = await attachKanbanFile({ data });
+			setReport(result.report);
 			await onChange();
 			setFile(null);
 			setRows(null);
@@ -74,6 +76,20 @@ export function TaskAttachments({
 	return (
 		<section className="grid gap-2 rounded-lg border p-3">
 			<h3 className="font-medium">Вложения</h3>
+			{report ? (
+				<div role="status" className="rounded border p-2 text-sm">
+					Распознано: {report.recognized}. Ошибок: {report.errors.length}.
+					<ul className="mt-1 max-h-56 overflow-auto">
+						{report.errors.map((row, index) => (
+							<li key={index}>
+								{row.sheetName ? `${row.sheetName}, ` : ""}
+								{row.rowIndex === null ? "строка не определена" : `строка ${row.rowIndex}`} —{" "}
+								{row.kind === "mark" ? "Плюс" : "ККС / номер"}: {row.reason}
+							</li>
+						))}
+					</ul>
+				</div>
+			) : null}
 			{attachments.length === 0 ? <p className="text-sm text-muted-foreground">Вложений пока нет.</p> : null}
 			{attachments.map((attachment) => (
 				<Button

@@ -341,6 +341,17 @@ const tableDefinitions = [
 		)`,
 	],
 	[
+		"account_action_logs",
+		`create table if not exists account_action_logs (
+			id uuid primary key default gen_random_uuid(),
+			account_id uuid not null,
+			account_login text not null,
+			action text not null,
+			outcome text not null default 'started',
+			created_at timestamp(3) with time zone not null default now()
+		)`,
+	],
+	[
 		"task_events",
 		`create table if not exists task_events (
 			id uuid primary key default gen_random_uuid(),
@@ -597,6 +608,7 @@ const indexStatements = [
 	"create index if not exists cable_list_items_cable_idx on cable_list_items (cable_id)",
 	"create unique index if not exists cable_list_items_list_cable_unique on cable_list_items (list_id, cable_id)",
 	"create index if not exists task_comments_list_created_idx on task_comments (list_id, created_at)",
+	"create index if not exists account_action_logs_created_idx on account_action_logs (created_at, id)",
 	"create index if not exists task_events_list_created_idx on task_events (list_id, created_at)",
 	"create index if not exists remark_cable_items_cable_idx on remark_cable_items (cable_id)",
 	"create unique index if not exists remark_cable_items_remark_cable_unique on remark_cable_items (remark_id, cable_id)",

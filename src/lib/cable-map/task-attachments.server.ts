@@ -9,7 +9,12 @@ import { cableListItems, cables, priorityRoomLists, taskEvents, uploadedFiles } 
 import { archiveUpload } from "@/lib/uploads.server";
 
 import { getStorageClient } from "../../../scripts/storage";
-import { assertTaskDocumentStage, documentCableRowsSchema, validateTaskDocument } from "./task-documents";
+import {
+	assertTaskDocumentStage,
+	documentCableRowsSchema,
+	type DocumentRowError,
+	validateTaskDocument,
+} from "./task-documents";
 
 const attachmentSchema = z.object({
 	objectKey: z.string().min(1),
@@ -110,57 +115,69 @@ export async function addTaskAttachment(data: FormData, session: AuthSession) {
 				)
 			)
 			.limit(1);
-		// Match against this card only, under its lock. Never complete unrelated base cables.
+		let report: {
+			recognized: number;
+			errors: DocumentRowError[];
+		} | null = null;
 		if (rows) {
 			const { matchParsedTaskCables } = await import("./task-workflow.server");
-			const members = await tx
-				.select({ cable: cables })
-				.from(cableListItems)
-				.innerJoin(cables, eq(cables.id, cableListItems.cableId))
-				.where(eq(cableListItems.listId, listId));
+			const members = new Set(
+				(
+					await tx
+						.select({ cableId: cableListItems.cableId })
+						.from(cableListItems)
+						.where(eq(cableListItems.listId, listId))
+				).map((row) => row.cableId)
+			);
+			const base = await tx.select().from(cables);
 			const matched = matchParsedTaskCables(
 				rows.map((row, index) => ({
-					rowIndex: index + 1,
+					rowIndex: row.sourceRow ?? index + 1,
 					sheetName: `Страница ${row.page}`,
 					cableLabel: row.cableLabel,
 					cableNumber: row.cableNumber,
 					cableJournal: "",
 					fromRoom: row.fromRoom,
 					toRoom: row.toRoom,
-					progress: row.completed ? 100 : null,
+					progress: null,
+					mounted: row.completed && !row.markIssue,
+					markIssue: row.markIssue,
+					unlocatedMark: Boolean(row.markIssue && !row.sourceRow && !row.cableLabel && !row.cableNumber),
+					identityAmbiguous: row.identityAmbiguous,
 				})),
-				members.map((item) => item.cable)
+				base,
+				true
 			);
-			if (matched.missing.length || matched.ambiguous.length)
-				throw new Error(
-					`Строки не сопоставлены с карточкой: отсутствуют ${matched.missing.length}, неоднозначны ${matched.ambiguous.length}. ${[...matched.missing, ...matched.ambiguous].slice(0, 10).join(", ")}. Исправьте или исключите их перед сохранением.`
-				);
+			const inCard = matched.matched.filter((item) => members.has(item.cableId));
+			const outside = matched.matched
+				.filter((item) => !members.has(item.cableId))
+				.map(({ parsed }) => ({
+					rowIndex: parsed.rowIndex,
+					sheetName: parsed.sheetName,
+					reason: "Кабель найден в базе, но отсутствует в карточке",
+					kind: "identity" as const,
+				}));
+			report = { recognized: inCard.length, errors: [...matched.rowErrors, ...outside] };
 			const now = new Date();
 			const completedIds = [
-				...new Set(
-					matched.matched.filter((item) => item.parsed.progress === 100).map((item) => item.cableId)
-				),
+				...new Set(inCard.filter((item) => item.parsed.mounted).map((item) => item.cableId)),
 			].sort();
 			for (let start = 0; start < completedIds.length; start += 500) {
 				const ids = completedIds.slice(start, start + 500);
 				await tx
-					.update(cables)
-					.set({ progress: 100, progressUpdatedByUserId: session.id, progressUpdatedAt: now, updatedAt: now })
-					.where(inArray(cables.id, ids));
-				await tx
 					.update(cableListItems)
-					.set({ isCompleted: true, importedProgress: 100, completedAt: now, completedByUserId: session.id })
+					.set({ isCompleted: true, completedAt: now, completedByUserId: session.id })
 					.where(and(eq(cableListItems.listId, listId), inArray(cableListItems.cableId, ids)));
 			}
 			await tx.insert(taskEvents).values({
 				listId,
 				actorUserId: session.id,
 				eventType: "document_reviewed",
-				message: `${session.login} проверил скан; выполнено позиций: ${matched.matched.filter((item) => item.parsed.progress === 100).length}.`,
-				payload: { rows },
+				message: `${session.login} проверил скан; выполнено позиций: ${completedIds.length}.`,
+				payload: { report, marked: completedIds.length },
 			});
 		}
-		if (existing) return { id: existing.id, reused: true };
+		if (existing) return { id: existing.id, reused: true, report };
 		const id = await linkTaskDocument(tx, listId, document);
 		await tx.insert(taskEvents).values({
 			listId,
@@ -169,7 +186,7 @@ export async function addTaskAttachment(data: FormData, session: AuthSession) {
 			message: `${session.login} прикрепил файл «${file.name}».`,
 			payload: { uploadId: id, fileName: file.name },
 		});
-		return { id, reused: false };
+		return { id, reused: false, report };
 	});
 }
 
