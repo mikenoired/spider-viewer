@@ -7,9 +7,9 @@ import { splitKanbanTaskSchema } from "@/lib/cable-map/shared";
 
 import { getCableExternalKey } from "./import.server";
 import { getAllowedImportStages } from "./task-documents";
+import { matchParsedTaskCables } from "./task-import.server";
 import {
 	createImportableTaskMatches,
-	matchParsedTaskCables,
 	parseTaskCableRows,
 	parseTaskCableWorkbook,
 } from "./task-workflow.server";

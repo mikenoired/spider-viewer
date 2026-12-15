@@ -17,6 +17,7 @@ import {
 	getTaskDocumentImportStages,
 	validateTaskDocument,
 } from "./task-documents";
+import { insertTaskImportComment, matchParsedTaskCables } from "./task-import.server";
 
 const attachmentSchema = z.object({
 	objectKey: z.string().min(1),
@@ -138,7 +139,6 @@ export async function addTaskAttachment(data: FormData, session: AuthSession, so
 			errors: DocumentRowError[];
 		} | null = null;
 		if (rows) {
-			const { insertTaskImportComment, matchParsedTaskCables } = await import("./task-workflow.server");
 			const members = new Set(
 				(
 					await tx
