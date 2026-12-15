@@ -156,6 +156,43 @@ describe("task cable matching", () => {
 		expect(result.missing).toEqual(["1BV13-200"]);
 		expect(result.matched).toEqual([]);
 	});
+
+	it("uses rooms to break ties only in ordinary workbook rows", () => {
+		const row = taskCable({ cableJournal: "", cableNumber: "" });
+		const base = [baseCable(), baseCable({ id: "cable-2", cableNumber: "1.0002", toRoom: "АЭ999" })];
+		const result = matchParsedTaskCables([row, { ...row, rowIndex: 3, mounted: false }], base);
+
+		expect(result.matched).toEqual([{ parsed: row, cableId: "cable-1" }]);
+		expect(result.ambiguous).toEqual([row.cableLabel]);
+		expect(result.rowErrors).toMatchObject([
+			{ rowIndex: 3, kind: "identity", reason: "Неоднозначный ККС или номер" },
+		]);
+	});
+
+	it("tracks repeats only among strict matches and retains mark error order", () => {
+		const result = matchParsedTaskCables(
+			[
+				taskCable({ mounted: true, markIssue: "Неопознанная отметка", unlocatedMark: true }),
+				taskCable({ rowIndex: 4 }),
+				taskCable({ rowIndex: 7, mounted: false }),
+				taskCable({ rowIndex: 9, mounted: true, markIssue: "Неверная отметка" }),
+				taskCable({ rowIndex: 12 }),
+			],
+			[baseCable()]
+		);
+
+		expect(result.matched.map(({ parsed, cableId }) => [parsed.rowIndex, cableId])).toEqual([
+			[4, "cable-1"],
+			[7, "cable-1"],
+			[12, "cable-1"],
+		]);
+		expect(result.ambiguous).toEqual(["1BV13-200"]);
+		expect(result.rowErrors).toMatchObject([
+			{ rowIndex: null, kind: "mark", reason: "Неопознанная отметка" },
+			{ rowIndex: 9, kind: "mark", reason: "Неверная отметка" },
+			{ rowIndex: 9, kind: "identity", reason: "Повтор кабеля" },
+		]);
+	});
 });
 
 describe("unsupported task sheets", () => {
