@@ -1,5 +1,4 @@
 import { deleteCookie, getCookie, setCookie } from "@tanstack/react-start/server";
-import type { CookieSerializeOptions } from "cookie-es";
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { jwtVerify, SignJWT } from "jose";
 
@@ -52,7 +51,7 @@ function shouldUseSecureAuthCookie() {
 	return process.env.NODE_ENV === "production";
 }
 
-function getAuthCookieOptions(): CookieSerializeOptions {
+function getAuthCookieOptions(): NonNullable<Parameters<typeof setCookie>[2]> {
 	return {
 		httpOnly: true,
 		path: "/",
