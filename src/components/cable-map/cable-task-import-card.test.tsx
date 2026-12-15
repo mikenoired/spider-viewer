@@ -445,3 +445,45 @@ it("sends the column and comment selected after scan analysis when importing the
 	expect(request.data.get("importComment")).toBe("Монтаж второй смены");
 	window.location.hash = "";
 });
+
+it.each([
+	["29.02.2028", "2028-02-29"],
+	["29.02.2027", null],
+	["", null],
+])("imports a workbook with deadline %j as %j", async (input, expected) => {
+	analyzeCableTaskList.mockResolvedValueOnce({
+		totalCount: 1,
+		matchedCount: 1,
+		missing: [],
+		ambiguous: [],
+		documentReview: [],
+		baseCount: 1,
+		allowedStages: ["formed"],
+		warnings: [],
+		skippedSheets: [],
+	});
+	uploadCableTaskList.mockResolvedValueOnce({
+		id: "deadline-list",
+		reused: false,
+		matchedCount: 1,
+		missingCount: 0,
+		ambiguousCount: 0,
+	});
+	render(
+		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
+	);
+	const deadline = screen.getByLabelText("Плановый срок (необязательно)");
+	fireEvent.change(deadline, { target: { value: "30.12.2026" } });
+	fireEvent.change(deadline, { target: { value: input } });
+	expect(deadline.getAttribute("aria-invalid")).toBe(input ? String(expected === null) : null);
+
+	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
+		target: { files: [new File(["workbook"], "priority.xlsx")] },
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Анализировать файл" }));
+	const confirm = await screen.findByRole("button", { name: "Подтвердить импорт" });
+	await act(async () => fireEvent.click(confirm));
+	const request = uploadCableTaskList.mock.calls[0]?.[0] as { data: FormData };
+	expect(request.data.get("deadline")).toBe(expected);
+	window.location.hash = "";
+});

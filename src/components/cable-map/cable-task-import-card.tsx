@@ -40,9 +40,172 @@ const stageLabels: Record<PriorityListKanbanStatus, string> = {
 
 type Analysis = Awaited<ReturnType<typeof analyzeCableTaskList>>;
 
-function parseDeadline(value: string, pattern: string) {
-	const date = parse(value, pattern, new Date());
-	return isValid(date) && format(date, pattern) === value ? date : undefined;
+const deadlinePattern = "dd.MM.yyyy";
+
+function parseDeadline(value: string) {
+	if (!value) return undefined;
+	const date = parse(value, deadlinePattern, new Date());
+	return isValid(date) && format(date, deadlinePattern) === value ? date : undefined;
+}
+
+function TaskDeadlineField({
+	value,
+	date,
+	disabled,
+	onChange,
+}: {
+	value: string;
+	date: Date | undefined;
+	disabled: boolean;
+	onChange: (value: string) => void;
+}) {
+	const [open, setOpen] = useState(false);
+
+	return (
+		<Field>
+			<FieldLabel htmlFor="cable-task-deadline">Плановый срок (необязательно)</FieldLabel>
+			<div className="relative">
+				<Input
+					id="cable-task-deadline"
+					value={value}
+					placeholder="дд.мм.гггг"
+					inputMode="numeric"
+					className="pr-9"
+					aria-invalid={value ? !date : undefined}
+					onChange={(event) => onChange(event.target.value)}
+					onKeyDown={(event) => {
+						if (event.key === "ArrowDown") {
+							event.preventDefault();
+							setOpen(true);
+						}
+					}}
+					disabled={disabled}
+				/>
+				<Popover open={open} onOpenChange={setOpen}>
+					<PopoverTrigger asChild>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							className="absolute top-0 right-0"
+							disabled={disabled}
+							aria-label="Выбрать плановый срок">
+							<CalendarIcon />
+						</Button>
+					</PopoverTrigger>
+					<PopoverContent align="end" className="w-auto overflow-hidden p-0">
+						<Calendar
+							mode="single"
+							locale={ru}
+							selected={date}
+							onSelect={(selectedDate) => {
+								if (!selectedDate) return;
+								onChange(format(selectedDate, deadlinePattern));
+								setOpen(false);
+							}}
+						/>
+					</PopoverContent>
+				</Popover>
+			</div>
+		</Field>
+	);
+}
+
+function TaskImportAnalysisSummary({
+	analysis,
+	hasProblemPositions,
+}: {
+	analysis: Analysis;
+	hasProblemPositions: boolean;
+}) {
+	return (
+		<>
+			<div className="flex flex-wrap gap-2">
+				<Badge>
+					Найдено: {analysis.matchedCount} из {analysis.totalCount}
+				</Badge>
+				<Badge variant="outline">Не найдено: {analysis.missing.length}</Badge>
+				<Badge variant="outline">Неоднозначно: {analysis.ambiguous.length}</Badge>
+				<Badge variant="secondary">Генеральная база: {analysis.baseCount}</Badge>
+				{analysis.warnings.length > 0 ? (
+					<Badge variant="outline">Связи с расхождениями: {analysis.warnings.length}</Badge>
+				) : null}
+			</div>
+			{analysis.rowErrors?.length ? (
+				<details className="rounded border p-2" open>
+					<summary className="cursor-pointer">Ошибки распознавания · {analysis.rowErrors.length}</summary>
+					<ul className="max-h-56 overflow-auto pl-2">
+						{analysis.rowErrors.map((row, index) => (
+							<li key={index}>
+								{row.sheetName ? `${row.sheetName}, ` : ""}
+								{row.rowIndex === null ? "строка не определена" : `строка ${row.rowIndex}`} —{" "}
+								{row.kind === "mark" ? "Плюс" : "ККС / номер"}: {row.reason}
+							</li>
+						))}
+					</ul>
+				</details>
+			) : null}
+
+			{analysis.warnings.length > 0 ? (
+				<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+					<p className="font-medium">
+						Проверьте найденные связи: данные файла отличаются от базы. Эти кабели попадут в задание.
+					</p>
+					<ul className="mt-2 list-disc pl-5">
+						{analysis.warnings.map((warning, index) => (
+							<li key={`${warning.cableId}-${index}`}>
+								{warning.sheetName ? `${warning.sheetName}, ` : ""}строка {warning.rowIndex}: связь с кабелем{" "}
+								{warning.cableLabel}, журнал {warning.cableJournal || "—"}, нитка {warning.cableNumber || "—"}
+								.{" "}
+								{warning.differences
+									.map(
+										(difference) =>
+											`${difference.field}: в файле «${difference.source}», в базе «${difference.matched}»`
+									)
+									.join("; ")}
+								.
+							</li>
+						))}
+					</ul>
+				</div>
+			) : null}
+			{analysis.skippedSheets.length > 0 ? (
+				<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+					<p className="font-medium">
+						Пропущены листы без журнала, номера или направления. Их позиции не учтены в анализе и не попадут в
+						задание.
+					</p>
+					<ul className="mt-2 list-disc pl-5">
+						{analysis.skippedSheets.map((sheet) => (
+							<li key={sheet.sheetName}>
+								{sheet.sheetName}: заполненных позиций в колонках кабеля — {sheet.cablePositionCount}.
+							</li>
+						))}
+					</ul>
+				</div>
+			) : null}
+			{hasProblemPositions ? (
+				<details className="rounded border bg-background p-2">
+					<summary className="cursor-pointer font-medium">
+						Проблемные позиции не попадут в карточку. Найденные можно импортировать.
+					</summary>
+					{analysis.missing.length > 0 ? (
+						<div className="mt-2">Не найдены: {analysis.missing.join(", ")}</div>
+					) : null}
+					{analysis.ambiguous.length > 0 ? (
+						<div className="mt-2">Неоднозначны: {analysis.ambiguous.join(", ")}</div>
+					) : null}
+				</details>
+			) : null}
+		</>
+	);
+}
+
+function createTaskFileData(file: File, reviewedRows: DocumentCableRow[] | null) {
+	const formData = new FormData();
+	formData.set("file", file);
+	if (reviewedRows) formData.set("reviewedRows", JSON.stringify(reviewedRows));
+	return formData;
 }
 
 export function CableTaskImportCard({ session }: { session: AuthSession }) {
@@ -62,16 +225,14 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const [title, setTitle] = useState("");
 	const [importComment, setImportComment] = useState("");
 	const [priority, setPriority] = useState<TaskPriority>("normal");
-	const [deadline, setDeadline] = useState("");
 	const [deadlineInput, setDeadlineInput] = useState("");
-	const [deadlinePickerOpen, setDeadlinePickerOpen] = useState(false);
 	const [analyzing, setAnalyzing] = useState(false);
 	const [importing, setImporting] = useState(false);
+	const busy = analyzing || importing;
 	const hasProblemPositions = Boolean(
 		analysis && (analysis.missing.length > 0 || analysis.ambiguous.length > 0)
 	);
-	const deadlineDate = parseDeadline(deadline, "yyyy-MM-dd");
-	const enteredDeadline = deadlineInput ? parseDeadline(deadlineInput, "dd.MM.yyyy") : undefined;
+	const deadlineDate = parseDeadline(deadlineInput);
 
 	async function analyze() {
 		if (!file) {
@@ -81,10 +242,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 
 		setAnalyzing(true);
 		try {
-			const formData = new FormData();
-			formData.set("file", file);
-			if (reviewedRows) formData.set("reviewedRows", JSON.stringify(reviewedRows));
-			const result = await analyzeCableTaskList({ data: formData });
+			const result = await analyzeCableTaskList({ data: createTaskFileData(file, reviewedRows) });
 			setAnalysis(result);
 			setDocumentReview(
 				result.documentReview.flatMap(({ rowIndex, suggestedLabel }) => {
@@ -114,14 +272,12 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 
 		setImporting(true);
 		try {
-			const formData = new FormData();
-			formData.set("file", file);
-			if (reviewedRows) formData.set("reviewedRows", JSON.stringify(reviewedRows));
+			const formData = createTaskFileData(file, reviewedRows);
 			formData.set("stage", stage);
 			formData.set("title", title || file.name);
 			formData.set("priority", priority);
 			if (importComment.trim()) formData.set("importComment", importComment);
-			if (deadline) formData.set("deadline", deadline);
+			if (deadlineDate) formData.set("deadline", format(deadlineDate, "yyyy-MM-dd"));
 			const result = await uploadCableTaskList({ data: formData });
 			await router.invalidate();
 			window.location.hash = `kanban-task-${result.id}`;
@@ -168,7 +324,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							value={title}
 							onChange={(event) => setTitle(event.target.value)}
 							placeholder="По умолчанию — имя файла"
-							disabled={analyzing || importing}
+							disabled={busy}
 						/>
 					</Field>
 					<Field>
@@ -177,71 +333,25 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							className="h-9 rounded-md border bg-background px-3"
 							value={priority}
 							onChange={(event) => setPriority(event.target.value as TaskPriority)}
-							disabled={analyzing || importing}>
+							disabled={busy}>
 							<option value="high">Первый / высокий</option>
 							<option value="normal">Второй / обычный</option>
 							<option value="low">Третий / низкий</option>
 						</select>
 					</Field>
-					<Field>
-						<FieldLabel htmlFor="cable-task-deadline">Плановый срок (необязательно)</FieldLabel>
-						<div className="relative">
-							<Input
-								id="cable-task-deadline"
-								value={deadlineInput}
-								placeholder="дд.мм.гггг"
-								inputMode="numeric"
-								className="pr-9"
-								aria-invalid={deadlineInput ? !enteredDeadline : undefined}
-								onChange={(event) => {
-									const value = event.target.value;
-									const date = parseDeadline(value, "dd.MM.yyyy");
-									setDeadlineInput(value);
-									setDeadline(date ? format(date, "yyyy-MM-dd") : "");
-								}}
-								onKeyDown={(event) => {
-									if (event.key === "ArrowDown") {
-										event.preventDefault();
-										setDeadlinePickerOpen(true);
-									}
-								}}
-								disabled={analyzing || importing}
-							/>
-							<Popover open={deadlinePickerOpen} onOpenChange={setDeadlinePickerOpen}>
-								<PopoverTrigger asChild>
-									<Button
-										type="button"
-										variant="ghost"
-										size="icon-sm"
-										className="absolute top-0 right-0"
-										disabled={analyzing || importing}
-										aria-label="Выбрать плановый срок">
-										<CalendarIcon />
-									</Button>
-								</PopoverTrigger>
-								<PopoverContent align="end" className="w-auto overflow-hidden p-0">
-									<Calendar
-										mode="single"
-										locale={ru}
-										selected={deadlineDate}
-										onSelect={(date) => {
-											if (!date) return;
-											setDeadline(format(date, "yyyy-MM-dd"));
-											setDeadlineInput(format(date, "dd.MM.yyyy"));
-											setDeadlinePickerOpen(false);
-										}}
-									/>
-								</PopoverContent>
-							</Popover>
-						</div>
-					</Field>
+					<TaskDeadlineField
+						value={deadlineInput}
+						date={deadlineDate}
+						disabled={busy}
+						onChange={setDeadlineInput}
+					/>
 					<Field className="rounded-xl border bg-muted/30 p-4 lg:col-span-3">
 						<FieldLabel htmlFor="cable-task-file">Список кабелей (как в кабельном журнале)</FieldLabel>
 						<Input
 							id="cable-task-file"
 							type="file"
 							accept=".ods,.xlsx,.xls,.pdf,.png,.jpg,.jpeg"
-							disabled={analyzing || importing || recognizingDocument}
+							disabled={busy || recognizingDocument}
 							onChange={(event) => {
 								ocr.clear();
 								setFileRevision((previous) => previous + 1);
@@ -267,7 +377,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 						ocr={ocr}
 						review={documentReview}
 						onResetReview={() => setDocumentReview([])}
-						disabled={analyzing || importing}
+						disabled={busy}
 						onBusyChange={setRereadingDocument}
 						onRows={(rows) => {
 							setReviewedRows(rows);
@@ -281,85 +391,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 
 				{analysis ? (
 					<div className="grid gap-3 rounded-lg border bg-muted/20 p-3 text-sm">
-						<div className="flex flex-wrap gap-2">
-							<Badge>
-								Найдено: {analysis.matchedCount} из {analysis.totalCount}
-							</Badge>
-							<Badge variant="outline">Не найдено: {analysis.missing.length}</Badge>
-							<Badge variant="outline">Неоднозначно: {analysis.ambiguous.length}</Badge>
-							<Badge variant="secondary">Генеральная база: {analysis.baseCount}</Badge>
-							{analysis.warnings.length > 0 ? (
-								<Badge variant="outline">Связи с расхождениями: {analysis.warnings.length}</Badge>
-							) : null}
-						</div>
-						{analysis.rowErrors?.length ? (
-							<details className="rounded border p-2" open>
-								<summary className="cursor-pointer">
-									Ошибки распознавания · {analysis.rowErrors.length}
-								</summary>
-								<ul className="max-h-56 overflow-auto pl-2">
-									{analysis.rowErrors.map((row, index) => (
-										<li key={index}>
-											{row.sheetName ? `${row.sheetName}, ` : ""}
-											{row.rowIndex === null ? "строка не определена" : `строка ${row.rowIndex}`} —{" "}
-											{row.kind === "mark" ? "Плюс" : "ККС / номер"}: {row.reason}
-										</li>
-									))}
-								</ul>
-							</details>
-						) : null}
-
-						{analysis.warnings.length > 0 ? (
-							<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
-								<p className="font-medium">
-									Проверьте найденные связи: данные файла отличаются от базы. Эти кабели попадут в задание.
-								</p>
-								<ul className="mt-2 list-disc pl-5">
-									{analysis.warnings.map((warning, index) => (
-										<li key={`${warning.cableId}-${index}`}>
-											{warning.sheetName ? `${warning.sheetName}, ` : ""}строка {warning.rowIndex}: связь с
-											кабелем {warning.cableLabel}, журнал {warning.cableJournal || "—"}, нитка{" "}
-											{warning.cableNumber || "—"}.{" "}
-											{warning.differences
-												.map(
-													(difference) =>
-														`${difference.field}: в файле «${difference.source}», в базе «${difference.matched}»`
-												)
-												.join("; ")}
-											.
-										</li>
-									))}
-								</ul>
-							</div>
-						) : null}
-						{analysis.skippedSheets.length > 0 ? (
-							<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
-								<p className="font-medium">
-									Пропущены листы без журнала, номера или направления. Их позиции не учтены в анализе и не
-									попадут в задание.
-								</p>
-								<ul className="mt-2 list-disc pl-5">
-									{analysis.skippedSheets.map((sheet) => (
-										<li key={sheet.sheetName}>
-											{sheet.sheetName}: заполненных позиций в колонках кабеля — {sheet.cablePositionCount}.
-										</li>
-									))}
-								</ul>
-							</div>
-						) : null}
-						{analysis.missing.length > 0 || analysis.ambiguous.length > 0 ? (
-							<details className="rounded border bg-background p-2">
-								<summary className="cursor-pointer font-medium">
-									Проблемные позиции не попадут в карточку. Найденные можно импортировать.
-								</summary>
-								{analysis.missing.length > 0 ? (
-									<div className="mt-2">Не найдены: {analysis.missing.join(", ")}</div>
-								) : null}
-								{analysis.ambiguous.length > 0 ? (
-									<div className="mt-2">Неоднозначны: {analysis.ambiguous.join(", ")}</div>
-								) : null}
-							</details>
-						) : null}
+						<TaskImportAnalysisSummary analysis={analysis} hasProblemPositions={hasProblemPositions} />
 						{analysis.allowedStages.length > 0 && analysis.matchedCount > 0 ? (
 							<Field>
 								<FieldLabel htmlFor="kanban-import-comment">Комментарий к импорту</FieldLabel>
@@ -400,13 +432,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 						type="button"
 						variant="outline"
 						onClick={() => void analyze()}
-						disabled={
-							!file ||
-							analyzing ||
-							importing ||
-							recognizingDocument ||
-							(scan && (!reviewedRows || !canImportScan))
-						}>
+						disabled={!file || busy || recognizingDocument || (scan && (!reviewedRows || !canImportScan))}>
 						{analyzing ? <LoaderCircleIcon className="animate-spin" /> : <FileSearchIcon />}
 						Анализировать файл
 					</Button>
@@ -429,7 +455,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							type="button"
 							variant="secondary"
 							className="sm:ml-auto"
-							disabled={importing || analyzing}
+							disabled={busy}
 							onClick={() => void createDemo()}>
 							Создать 3 демонстрационных списка
 						</Button>
