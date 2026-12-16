@@ -8,6 +8,7 @@ import {
 	FileSpreadsheetIcon,
 	HistoryIcon,
 	KanbanIcon,
+	type LucideIcon,
 	MapIcon,
 	MessageSquareIcon,
 	PanelLeftIcon,
@@ -189,6 +190,37 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	);
 }
 
+function SidebarLink({
+	complaintCount,
+	linkTo,
+	Icon,
+	label,
+	className,
+	...props
+}: {
+	complaintCount: number | null;
+	linkTo: string;
+	Icon: LucideIcon;
+	label: string;
+	className?: string;
+} & Omit<React.ComponentProps<"a">, "children" | "className" | "href">) {
+	return (
+		<Link {...props} to={linkTo} className={className}>
+			<Icon />
+			<span>{label}</span>
+			{linkTo === "/app/complaints" && complaintCount !== 0 ? (
+				<Badge
+					aria-label={
+						complaintCount === null ? "Не удалось загрузить счётчик" : `Непрочитанных: ${complaintCount}`
+					}
+					className="ml-auto">
+					{complaintCount ?? "!"}
+				</Badge>
+			) : null}
+		</Link>
+	);
+}
+
 function AppSidebar({
 	pathname,
 	user,
@@ -228,21 +260,12 @@ function AppSidebar({
 										asChild
 										isActive={item.to === "/app" ? pathname === "/app" : pathname.startsWith(item.to)}
 										tooltip={item.label}>
-										<Link to={item.to}>
-											<item.icon />
-											<span>{item.label}</span>
-											{item.to === "/app/complaints" && complaintCount !== 0 ? (
-												<Badge
-													aria-label={
-														complaintCount === null
-															? "Не удалось загрузить счётчик"
-															: `Непрочитанных: ${complaintCount}`
-													}
-													className="ml-auto">
-													{complaintCount ?? "!"}
-												</Badge>
-											) : null}
-										</Link>
+										<SidebarLink
+											linkTo={item.to}
+											Icon={item.icon}
+											label={item.label}
+											complaintCount={complaintCount}
+										/>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
 							))}
@@ -300,21 +323,13 @@ function MobileNavigationSheet({
 												: "ghost"
 									}
 									className="h-11 justify-start px-3">
-									<Link to={item.to} onClick={() => onOpenChange(false)}>
-										<item.icon />
-										<span>{item.label}</span>
-										{item.to === "/app/complaints" && complaintCount !== 0 ? (
-											<Badge
-												aria-label={
-													complaintCount === null
-														? "Не удалось загрузить счётчик"
-														: `Непрочитанных: ${complaintCount}`
-												}
-												className="ml-auto">
-												{complaintCount ?? "!"}
-											</Badge>
-										) : null}
-									</Link>
+									<SidebarLink
+										linkTo={item.to}
+										Icon={item.icon}
+										label={item.label}
+										onClick={() => onOpenChange(false)}
+										complaintCount={complaintCount}
+									/>
 								</Button>
 							))}
 						</nav>
