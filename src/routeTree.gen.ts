@@ -15,6 +15,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppBackdatedRouteImport } from './routes/app/backdated'
+import { Route as AppComplaintsRouteImport } from './routes/app/complaints'
 import { Route as AppDatabaseRouteImport } from './routes/app/database'
 import { Route as AppHistoryRouteImport } from './routes/app/history'
 import { Route as AppImportRouteImport } from './routes/app/import'
@@ -50,6 +51,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppBackdatedRoute = AppBackdatedRouteImport.update({
   id: '/backdated',
   path: '/backdated',
+  getParentRoute: () => AppRouteRoute,
+} as any)
+const AppComplaintsRoute = AppComplaintsRouteImport.update({
+  id: '/complaints',
+  path: '/complaints',
   getParentRoute: () => AppRouteRoute,
 } as any)
 const AppDatabaseRoute = AppDatabaseRouteImport.update({
@@ -89,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/app/backdated': typeof AppBackdatedRoute
+  '/app/complaints': typeof AppComplaintsRoute
   '/app/database': typeof AppDatabaseRoute
   '/app/history': typeof AppHistoryRoute
   '/app/import': typeof AppImportRoute
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/app/backdated': typeof AppBackdatedRoute
+  '/app/complaints': typeof AppComplaintsRoute
   '/app/database': typeof AppDatabaseRoute
   '/app/history': typeof AppHistoryRoute
   '/app/import': typeof AppImportRoute
@@ -117,6 +125,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/app/backdated': typeof AppBackdatedRoute
+  '/app/complaints': typeof AppComplaintsRoute
   '/app/database': typeof AppDatabaseRoute
   '/app/history': typeof AppHistoryRoute
   '/app/import': typeof AppImportRoute
@@ -133,6 +142,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/app/backdated'
+    | '/app/complaints'
     | '/app/database'
     | '/app/history'
     | '/app/import'
@@ -146,6 +156,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/app/backdated'
+    | '/app/complaints'
     | '/app/database'
     | '/app/history'
     | '/app/import'
@@ -160,6 +171,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/app/backdated'
+    | '/app/complaints'
     | '/app/database'
     | '/app/history'
     | '/app/import'
@@ -220,6 +232,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppBackdatedRouteImport
       parentRoute: typeof AppRouteRoute
     }
+    '/app/complaints': {
+      id: '/app/complaints'
+      path: '/complaints'
+      fullPath: '/app/complaints'
+      preLoaderRoute: typeof AppComplaintsRouteImport
+      parentRoute: typeof AppRouteRoute
+    }
     '/app/database': {
       id: '/app/database'
       path: '/database'
@@ -267,6 +286,7 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteRouteChildren {
   AppBackdatedRoute: typeof AppBackdatedRoute
+  AppComplaintsRoute: typeof AppComplaintsRoute
   AppDatabaseRoute: typeof AppDatabaseRoute
   AppHistoryRoute: typeof AppHistoryRoute
   AppImportRoute: typeof AppImportRoute
@@ -278,6 +298,7 @@ interface AppRouteRouteChildren {
 
 const AppRouteRouteChildren: AppRouteRouteChildren = {
   AppBackdatedRoute: AppBackdatedRoute,
+  AppComplaintsRoute: AppComplaintsRoute,
   AppDatabaseRoute: AppDatabaseRoute,
   AppHistoryRoute: AppHistoryRoute,
   AppImportRoute: AppImportRoute,

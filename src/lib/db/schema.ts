@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
 	type AnyPgColumn,
 	boolean,
+	customType,
 	date,
 	doublePrecision,
 	index,
@@ -9,6 +10,7 @@ import {
 	jsonb,
 	pgEnum,
 	pgTable,
+	serial,
 	text,
 	timestamp,
 	uniqueIndex,
@@ -16,6 +18,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 import { userDepartments, userRoles, userStatuses } from "@/lib/auth/shared";
+import { complaintCategories, complaintStatuses } from "@/lib/complaints/shared";
 import type { InstallationImportComment } from "@/lib/installation/shared";
 
 export const userRoleEnum = pgEnum("user_role", userRoles);
@@ -56,6 +59,12 @@ export const remarkTargetTypeEnum = pgEnum("remark_target_type", [
 	"cable",
 ]);
 export const remarkStatusEnum = pgEnum("remark_status", ["open", "resolved"]);
+export const complaintStatusEnum = pgEnum("complaint_status", complaintStatuses);
+export const complaintCategoryEnum = pgEnum("complaint_category", complaintCategories);
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+	dataType: () => "bytea",
+});
 
 export const users = pgTable(
 	"users",
@@ -76,6 +85,38 @@ export const users = pgTable(
 		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 	},
 	(table) => [uniqueIndex("users_login_unique").on(table.login), index("users_status_idx").on(table.status)]
+);
+
+export const complaints = pgTable(
+	"complaints",
+	{
+		id: serial("id").primaryKey(),
+		text: text("text").notNull(),
+		category: complaintCategoryEnum("category").notNull(),
+		authorId: uuid("author_id")
+			.notNull()
+			.references(() => users.id, { onDelete: "restrict" }),
+		authorName: text("author_name").notNull(),
+		status: complaintStatusEnum("status").notNull().default("new"),
+		viewedById: uuid("viewed_by_id").references(() => users.id, { onDelete: "set null" }),
+		viewedByName: text("viewed_by_name"),
+		viewedAt: timestamp("viewed_at", { withTimezone: true }),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(table) => [index("complaints_viewed_at_idx").on(table.viewedAt)]
+);
+
+export const complaintImages = pgTable(
+	"complaint_images",
+	{
+		id: serial("id").primaryKey(),
+		complaintId: integer("complaint_id")
+			.notNull()
+			.references(() => complaints.id, { onDelete: "cascade" }),
+		mimeType: text("mime_type").notNull(),
+		data: bytea("data").notNull(),
+	},
+	(table) => [index("complaint_images_complaint_id_idx").on(table.complaintId)]
 );
 
 export type User = typeof users.$inferSelect;

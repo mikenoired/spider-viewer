@@ -46,6 +46,8 @@ const enumDefinitions = [
 	["priority_list_kanban_status", ["formed", "in_progress", "curator_review", "adjustment", "done"]],
 	["remark_target_type", ["cable_change", "room_change", "priority_list", "cable"]],
 	["remark_status", ["open", "resolved"]],
+	["complaint_status", ["new", "in_progress", "done", "irrelevant"]],
+	["complaint_category", ["complaint", "suggestion"]],
 ];
 
 const tableDefinitions = [
@@ -456,6 +458,33 @@ const tableDefinitions = [
 	],
 ];
 
+tableDefinitions.push(
+	[
+		"complaints",
+		`create table if not exists complaints (
+			id serial primary key,
+			text text not null,
+			category complaint_category not null,
+			author_id uuid not null references users(id) on delete restrict,
+			author_name text not null,
+			status complaint_status not null default 'new',
+			viewed_by_id uuid references users(id) on delete set null,
+			viewed_by_name text,
+			viewed_at timestamp with time zone,
+			created_at timestamp with time zone not null default now()
+		)`,
+	],
+	[
+		"complaint_images",
+		`create table if not exists complaint_images (
+			id serial primary key,
+			complaint_id integer not null references complaints(id) on delete cascade,
+			mime_type text not null,
+			data bytea not null
+		)`,
+	]
+);
+
 tableDefinitions.push([
 	"uploaded_files",
 	`create table if not exists uploaded_files (
@@ -631,6 +660,11 @@ const indexStatements = [
 	"create index if not exists cable_change_audit_logs_backdated_effective_changed_idx on cable_change_audit_logs (is_backdated, effective_date, changed_at)",
 	"create index if not exists cable_change_audit_logs_cable_row_idx on cable_change_audit_logs (cable_row_id)",
 ];
+
+indexStatements.push(
+	"create index if not exists complaints_viewed_at_idx on complaints (viewed_at)",
+	"create index if not exists complaint_images_complaint_id_idx on complaint_images (complaint_id)"
+);
 
 const foreignKeyDefinitions = [
 	["users_reviewed_by_user_id_fk", "users", "reviewed_by_user_id", "users", "id", "set null"],

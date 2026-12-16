@@ -46,6 +46,8 @@ import {
 } from "@/components/ui/sidebar";
 import type { AuthSession } from "@/lib/auth/shared";
 import { canManageUsers, canUploadSnapshot, canViewAudit, PROJECT_NAME, roleLabels } from "@/lib/auth/shared";
+import { getComplaintCount } from "@/lib/complaints/functions";
+import { COMPLAINTS_ENABLED } from "@/lib/complaints/shared";
 import { cn } from "@/lib/utils";
 
 import { LogoutConfirmDialog, LogoutMenuItem } from "./logout-button";
@@ -90,6 +92,30 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	const isDatabase = pathname === "/app/database" || pathname === "/app/database/";
 	const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
 	const [chromeHidden, setChromeHidden] = useState(false);
+	const [complaintCount, setComplaintCount] = useState<number | null>(0);
+	useEffect(() => {
+		if (!COMPLAINTS_ENABLED || user.role !== "super-admin") return;
+		let active = true;
+		const refresh = () => {
+			void getComplaintCount()
+				.then((count) => {
+					if (active) setComplaintCount(count);
+				})
+				.catch(() => {
+					if (active) setComplaintCount(null);
+				});
+		};
+		refresh();
+		window.addEventListener("complaints-changed", refresh);
+		window.addEventListener("focus", refresh);
+		const timer = window.setInterval(refresh, 30000);
+		return () => {
+			active = false;
+			window.removeEventListener("complaints-changed", refresh);
+			window.removeEventListener("focus", refresh);
+			window.clearInterval(timer);
+		};
+	}, [user.id, user.role]);
 	const chromeContextValue = useMemo(
 		() => ({
 			isChromeHidden: chromeHidden,
@@ -112,7 +138,12 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	return (
 		<AppShellChromeContext.Provider value={chromeContextValue}>
 			<SidebarProvider>
-				<AppSidebar pathname={pathname} user={user} chromeHidden={chromeHidden} />
+				<AppSidebar
+					pathname={pathname}
+					user={user}
+					chromeHidden={chromeHidden}
+					complaintCount={complaintCount}
+				/>
 				<SidebarInset className="h-svh min-w-0 overflow-hidden [--app-shell-header-height:0rem] [--app-shell-content-padding:0rem]">
 					<header
 						aria-hidden={chromeHidden}
@@ -148,6 +179,7 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 					<MobileNavigationSheet
 						pathname={pathname}
 						user={user}
+						complaintCount={complaintCount}
 						open={mobileNavigationOpen}
 						onOpenChange={setMobileNavigationOpen}
 					/>
@@ -161,10 +193,12 @@ function AppSidebar({
 	pathname,
 	user,
 	chromeHidden,
+	complaintCount,
 }: {
 	pathname: string;
 	user: AuthSession;
 	chromeHidden: boolean;
+	complaintCount: number | null;
 }) {
 	const items = getNavigationItems(user.role);
 
@@ -197,6 +231,17 @@ function AppSidebar({
 										<Link to={item.to}>
 											<item.icon />
 											<span>{item.label}</span>
+											{item.to === "/app/complaints" && complaintCount !== 0 ? (
+												<Badge
+													aria-label={
+														complaintCount === null
+															? "Не удалось загрузить счётчик"
+															: `Непрочитанных: ${complaintCount}`
+													}
+													className="ml-auto">
+													{complaintCount ?? "!"}
+												</Badge>
+											) : null}
 										</Link>
 									</SidebarMenuButton>
 								</SidebarMenuItem>
@@ -215,11 +260,13 @@ function AppSidebar({
 function MobileNavigationSheet({
 	pathname,
 	user,
+	complaintCount,
 	open,
 	onOpenChange,
 }: {
 	pathname: string;
 	user: AuthSession;
+	complaintCount: number | null;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 }) {
@@ -256,6 +303,17 @@ function MobileNavigationSheet({
 									<Link to={item.to} onClick={() => onOpenChange(false)}>
 										<item.icon />
 										<span>{item.label}</span>
+										{item.to === "/app/complaints" && complaintCount !== 0 ? (
+											<Badge
+												aria-label={
+													complaintCount === null
+														? "Не удалось загрузить счётчик"
+														: `Непрочитанных: ${complaintCount}`
+												}
+												className="ml-auto">
+												{complaintCount ?? "!"}
+											</Badge>
+										) : null}
 									</Link>
 								</Button>
 							))}
@@ -383,7 +441,8 @@ function getNavigationItems(role: AuthSession["role"]) {
 			| "/app/backdated"
 			| "/app/users"
 			| "/app/database"
-			| "/app/remarks";
+			| "/app/remarks"
+			| "/app/complaints";
 		label: string;
 		icon: typeof MapIcon;
 	}> = [
@@ -408,6 +467,10 @@ function getNavigationItems(role: AuthSession["role"]) {
 			icon: MessageSquareIcon,
 		},
 	];
+
+	if (COMPLAINTS_ENABLED) {
+		items.push({ to: "/app/complaints", label: "Жалобы", icon: MessageSquareIcon });
+	}
 
 	if (canUploadSnapshot(role)) {
 		items.push({
@@ -449,6 +512,7 @@ function getPageTitle(pathname: string) {
 			["/app/import", "Загрузка данных"],
 			["/app/installation", "Монтаж"],
 			["/app/remarks", "Замечания"],
+			["/app/complaints", "Жалобы"],
 			["/app/history", "История изменений"],
 			["/app/backdated", "Изменения задним числом"],
 			["/app/users", "Пользователи"],
