@@ -65,45 +65,30 @@ assets.push(
 );
 
 const modelCache = path.join(projectRoot, "node_modules", ".cache", "spider-paddle-0.4.2");
-const recognitionSource =
-	"https://huggingface.co/metrika-labs/PP-OCRv6_tiny_rec_cyrillic_onnx/resolve/e838603bf31387c34742a15b1140fee77c138801/";
-const recognitionFiles = {
+const modelSource = path.join(projectRoot, "vendor", "paddleocr-0.4.2");
+const modelFiles = {
+	"detection.tar": "ff6ab415b0a6e0c488550f2fb5d5046f1719848df220b2dc21b56402a65bc05d",
 	"inference.onnx": "865649b6bdf99456597646dcca5dcc04f1cda1e66e54dde46f65a2b3b0a1cc15",
 	"inference.yml": "ffacf98f1bf3341a06ec2054d34361c4838026ae40644b8cff3b117833dd16a9",
 	"LICENSE": "7cee4a0f79107556a3e2db609b15655d07925497ecea3b66c21f43b58ef1616e",
 	"NOTICE": "5a4a4b6c9e20d1a1be7e3a8ae6d0de82e7bbdd983d3c49404fc70c7b0e2e97e5",
+	"onnxruntime-LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
 };
 
-async function prepareModelAsset(name, url, sha256) {
+async function prepareModelAsset(name, sha256) {
 	const target = path.join(modelCache, name);
 	const matches = (bytes) => createHash("sha256").update(bytes).digest("hex") === sha256;
 	const cached = await readFile(target).catch((error) => {
 		if (error.code !== "ENOENT") throw error;
 	});
 	if (cached && matches(cached)) return;
-	const response = await fetch(url, { signal: AbortSignal.timeout(90_000) });
-	if (!response.ok) throw new Error(`OCR model ${name}: HTTP ${response.status}`);
-	const bytes = Buffer.from(await response.arrayBuffer());
+	const bytes = await readFile(path.join(modelSource, name));
 	if (!matches(bytes)) throw new Error(`OCR model ${name}: unexpected SHA-256`);
 	await writeFile(target, bytes);
 }
 
 await mkdir(modelCache, { recursive: true });
-await Promise.all([
-	prepareModelAsset(
-		"detection.tar",
-		"https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/PP-OCRv6_tiny_det_onnx_infer.tar",
-		"ff6ab415b0a6e0c488550f2fb5d5046f1719848df220b2dc21b56402a65bc05d"
-	),
-	prepareModelAsset(
-		"onnxruntime-LICENSE",
-		"https://raw.githubusercontent.com/microsoft/onnxruntime/v1.24.3/LICENSE",
-		"2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
-	),
-	...Object.entries(recognitionFiles).map(([name, hash]) =>
-		prepareModelAsset(name, recognitionSource + name, hash)
-	),
-]);
+await Promise.all(Object.entries(modelFiles).map(([name, hash]) => prepareModelAsset(name, hash)));
 
 await rm(outputRoot, { recursive: true, force: true });
 

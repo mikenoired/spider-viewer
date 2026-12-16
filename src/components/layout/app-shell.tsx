@@ -9,6 +9,7 @@ import {
 	KanbanIcon,
 	MapIcon,
 	MessageSquareIcon,
+	PanelLeftIcon,
 	UserPlusIcon,
 	UsersIcon,
 } from "lucide-react";
@@ -111,6 +112,23 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 			<SidebarProvider>
 				<AppSidebar pathname={pathname} user={user} chromeHidden={chromeHidden} />
 				<SidebarInset className="h-svh min-w-0 overflow-hidden [--app-shell-header-height:0rem] [--app-shell-content-padding:0rem]">
+					<header
+						aria-hidden={chromeHidden}
+						inert={chromeHidden ? true : undefined}
+						className={cn(
+							"flex shrink-0 items-center gap-2 border-b bg-background px-2 pb-2 pt-[env(safe-area-inset-top)] transition-[opacity,transform] duration-200 ease-out md:hidden",
+							chromeHidden && "pointer-events-none -translate-y-full opacity-0"
+						)}>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							onClick={() => setMobileNavigationOpen(true)}
+							aria-label="Открыть навигацию">
+							<PanelLeftIcon />
+						</Button>
+						<div className="min-w-0 flex-1 text-sm font-medium">{getPageTitle(pathname)}</div>
+					</header>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto py-4">{children}</div>
 					<div
 						className={cn(
