@@ -3,6 +3,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
 	ChevronsUpDownIcon,
+	DatabaseIcon,
 	FileClockIcon,
 	FileSpreadsheetIcon,
 	HistoryIcon,
@@ -86,6 +87,7 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	const pathname = useRouterState({
 		select: (state) => state.location.pathname,
 	});
+	const isDatabase = pathname === "/app/database" || pathname === "/app/database/";
 	const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
 	const [chromeHidden, setChromeHidden] = useState(false);
 	const chromeContextValue = useMemo(
@@ -129,16 +131,20 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 						</Button>
 						<div className="min-w-0 flex-1 text-sm font-medium">{getPageTitle(pathname)}</div>
 					</header>
-					<div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto py-4">{children}</div>
 					<div
 						className={cn(
-							"shrink-0 px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 text-xs text-muted-foreground",
-							chromeHidden && "hidden"
+							"flex min-h-0 min-w-0 flex-1 flex-col",
+							isDatabase ? "overflow-hidden" : "overflow-auto py-4"
 						)}>
-						<nav aria-label="Хлебные крошки">
-							{PROJECT_NAME} / <span aria-current="page">{getPageTitle(pathname)}</span>
-						</nav>
+						{children}
 					</div>
+					{!isDatabase && !chromeHidden ? (
+						<div className="shrink-0 px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 text-xs text-muted-foreground">
+							<nav aria-label="Хлебные крошки">
+								{PROJECT_NAME} / <span aria-current="page">{getPageTitle(pathname)}</span>
+							</nav>
+						</div>
+					) : null}
 					<MobileNavigationSheet
 						pathname={pathname}
 						user={user}
@@ -376,6 +382,7 @@ function getNavigationItems(role: AuthSession["role"]) {
 			| "/app/history"
 			| "/app/backdated"
 			| "/app/users"
+			| "/app/database"
 			| "/app/remarks";
 		label: string;
 		icon: typeof MapIcon;
@@ -384,6 +391,11 @@ function getNavigationItems(role: AuthSession["role"]) {
 			to: "/app" as const,
 			label: "Карта демонтажа",
 			icon: MapIcon,
+		},
+		{
+			to: "/app/database",
+			label: "Состояние кабелей",
+			icon: DatabaseIcon,
 		},
 		{
 			to: "/app/installation" as const,
@@ -440,6 +452,7 @@ function getPageTitle(pathname: string) {
 			["/app/history", "История изменений"],
 			["/app/backdated", "Изменения задним числом"],
 			["/app/users", "Пользователи"],
+			["/app/database", "Состояние кабелей"],
 		].find(([path]) => pathname.startsWith(path))?.[1] ?? "Карта демонтажа"
 	);
 }
