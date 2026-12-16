@@ -354,7 +354,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		];
 		const rows = [
 			headers,
-			["Журнал", "1", "c-1", "Панель", "А101", "ГА201", "0", "25.7", "10", ""],
+			["Журнал", "1", "c-1", "Панель", "А101", "ГА201", "0", "25.7", "10", "А101 → А102 → ГА201"],
 			["Журнал", "2", "c-2", "Панель", "А101", "А102", "1.2", "41.4", "15", ""],
 			["Журнал", "3", "c-3", "Панель", "А102", "ГА201", "", "26.1", "20", ""],
 			["Журнал", "4", "c-4", "Панель", "", "А103", "1", "3.6", "30", ""],
@@ -385,6 +385,9 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		]);
 		expect(groups.map((group) => group.cableCount)).toEqual([1, 0, 1, 2]);
 		expect(groups.map((group) => group.totalLength)).toEqual([20, 0, 30, 25]);
+		expect(groups[3]?.primaryRooms[0]?.cables.find((row) => row.cableLabel === "c-1")?.route).toBe(
+			"А101 → А102 → ГА201"
+		);
 		expect(groups[3]?.primaryRooms[0]?.cables.find((row) => row.cableLabel === "c-1")?.progress).toBe(80);
 		expect(await db.select().from(schema.cables).where(eq(schema.cables.id, cable.id))).toHaveLength(1);
 		expect(await db.select().from(schema.cables)).toHaveLength(4);

@@ -9,6 +9,7 @@ import {
 	ChevronRightIcon,
 	LoaderCircleIcon,
 	RotateCcwIcon,
+	RouteIcon,
 	SaveIcon,
 	StarIcon,
 	TriangleAlertIcon,
@@ -351,13 +352,16 @@ function GroupProgressControls({
 	);
 }
 
+type RouteAction = { show: (id: string) => void; disabled: boolean };
 function CableProgressEditor({
+	routeAction,
 	roomId,
 	cable,
 	canEdit,
 	pending,
 	onProgressChange,
 }: {
+	routeAction?: RouteAction;
 	roomId: string;
 	cable: DraftCable;
 	canEdit: boolean;
@@ -374,6 +378,18 @@ function CableProgressEditor({
 						{cable.cableLabel}
 					</div>
 					<Badge variant="outline">{shaftBucketLabels[cable.shaft]}</Badge>
+					{routeAction && (
+						<Button
+							type="button"
+							size="sm"
+							variant="outline"
+							disabled={routeAction.disabled}
+							onClick={() => routeAction.show(cable.id)}>
+							<RouteIcon />
+							Показать путь
+						</Button>
+					)}
+					{routeAction?.disabled && <span className="text-xs">Сначала сохраните или сбросьте изменения</span>}
 				</div>
 				<div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
 					{metaParts.length > 0 ? <span>{metaParts.join(" / ")}</span> : null}
@@ -408,6 +424,7 @@ function CableProgressEditor({
 }
 
 function GroupProgressTable({
+	routeAction,
 	draftRooms,
 	canEdit,
 	pending,
@@ -420,6 +437,7 @@ function GroupProgressTable({
 	pending: boolean;
 	expandedRoomIds: Set<string>;
 	onRoomToggle: (roomId: string) => void;
+	routeAction?: RouteAction;
 	onCableProgressChange: (roomId: string, cableId: string, progress: number) => void;
 }) {
 	return (
@@ -511,6 +529,7 @@ function GroupProgressTable({
 											{room.cables.length > 0 ? (
 												room.cables.map((cable) => (
 													<CableProgressEditor
+														routeAction={routeAction}
 														key={cable.id}
 														roomId={room.id}
 														cable={cable}
@@ -537,6 +556,8 @@ function GroupProgressTable({
 }
 
 export const GroupProgressSheet = memo(function GroupProgressSheet({
+	onShowRoute,
+	routeStops,
 	group,
 	canEdit,
 	variant = "default",
@@ -548,7 +569,9 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 }: {
 	group: GraphGroupView;
 	canEdit: boolean;
-	variant?: "default" | "map";
+	routeStops?: { roomId?: string }[];
+	onShowRoute?: (id: string) => void;
+	variant?: "default" | "map" | "section";
 	align?: "left" | "right";
 	className?: string;
 	onOverlayOpenChange?: (overlayId: string, open: boolean) => void;
@@ -632,16 +655,70 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 	return (
 		<>
 			<Sheet open={open} onOpenChange={handleOpenChange}>
-				<GroupProgressTrigger
-					group={group}
-					variant={variant}
-					align={align}
-					className={className}
-					hasRooms={hasRooms}
-					onOpen={() => setOpen(true)}
-					highlightedRoomId={highlightedRoomId}
-					onHoverRoom={onHoverRoom}
-				/>
+				{variant === "section" ? (
+					<div className="section-rooms">
+						{group.primaryRooms.map((room) => (
+							<button
+								key={room.id}
+								type="button"
+								data-route={routeStops?.some((stop) => stop.roomId === room.id)}
+								className="section-room"
+								onClick={() => {
+									setExpandedRoomIds(new Set([room.id]));
+									setOpen(true);
+								}}>
+								<span className="min-w-0 wrap-anywhere font-medium">
+									{room.roomName}
+									{room.priorityAuthors.length > 0 && (
+										<span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+											<StarIcon className="size-3 shrink-0" />
+											{room.priorityAuthors.join(", ")}
+										</span>
+									)}
+								</span>
+								<span>{room.threadCount}</span>
+								<span className="flex items-center justify-end gap-2">
+									<span className="section-meter">
+										<span style={{ width: room.progress + "%" }} />
+									</span>
+									{room.progress}%
+								</span>
+								<ChevronRightIcon className="size-3.5 text-muted-foreground" />
+							</button>
+						))}
+						{group.showDestinationRooms &&
+							group.secondaryRooms.map((room) => (
+								<div
+									key={room.id}
+									data-route={routeStops?.some((stop) => stop.roomId === room.id)}
+									className="section-room text-muted-foreground">
+									<span className="wrap-anywhere">
+										<span className="sr-only">Куда </span>→ {room.roomName}
+										{room.priorityAuthors.length > 0 && (
+											<span className="block text-xs text-amber-700 dark:text-amber-300">
+												{room.priorityAuthors.join(", ")}
+											</span>
+										)}
+									</span>
+									<span>{room.threadCount}</span>
+									<span className="text-right" aria-label="Готовность не указана">
+										—
+									</span>
+								</div>
+							))}
+					</div>
+				) : (
+					<GroupProgressTrigger
+						group={group}
+						variant={variant}
+						align={align}
+						className={className}
+						hasRooms={hasRooms}
+						onOpen={() => setOpen(true)}
+						highlightedRoomId={highlightedRoomId}
+						onHoverRoom={onHoverRoom}
+					/>
+				)}
 
 				<SheetContent
 					side="bottom"
@@ -649,7 +726,11 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 					<SheetHeader>
 						<SheetTitle>Помещения уровня {group.level}</SheetTitle>
 						<SheetDescription>
-							{group.graphSide === "dirty" ? "Левая часть графа" : "Правая часть графа"}
+							{variant === "section"
+								? "Группа помещений"
+								: group.graphSide === "dirty"
+									? "Левая часть графа"
+									: "Правая часть графа"}
 							{" · "}
 							{group.sourceZone || "Без зоны"}
 						</SheetDescription>
@@ -676,6 +757,17 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 						<Separator />
 
 						<GroupProgressTable
+							routeAction={
+								onShowRoute
+									? {
+											disabled: isDirty || pending,
+											show: (id) => {
+												handleOpenChange(false);
+												onShowRoute(id);
+											},
+										}
+									: undefined
+							}
 							draftRooms={draftRooms}
 							canEdit={canEdit}
 							pending={pending}
