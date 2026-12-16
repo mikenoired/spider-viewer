@@ -9,7 +9,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardTitle } from "@/components/ui/card";
 import {
 	Dialog,
 	DialogContent,
@@ -18,6 +18,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -85,16 +86,6 @@ function EmptyTableState({ title, description }: { title: string; description: s
 	);
 }
 
-function SummaryCard({ title, value, description }: { title: string; value: string; description: string }) {
-	return (
-		<div className="flex min-w-0 flex-col gap-2 px-1 py-2">
-			<div className="text-xs font-medium tracking-wide text-muted-foreground">{title}</div>
-			<div className="text-3xl font-semibold leading-tight tabular-nums">{value}</div>
-			<div className="text-sm leading-snug text-muted-foreground">{description}</div>
-		</div>
-	);
-}
-
 function UserTable({
 	users,
 	currentUser,
@@ -113,7 +104,7 @@ function UserTable({
 	}
 
 	return (
-		<div className="rounded-lg border">
+		<div className="rounded-lg border bg-card">
 			<Table>
 				<TableHeader>
 					<TableRow>
@@ -147,10 +138,7 @@ function UserTable({
 							<TableCell>{formatDateTime(user.createdAt)}</TableCell>
 							<TableCell>{formatDateTime(user.reviewedAt)}</TableCell>
 							<TableCell className="text-right">
-								<div className="flex flex-wrap items-center justify-end gap-2">
-									{actionSlot?.(user)}
-									<ManagedUserActions user={user} />
-								</div>
+								<div className="flex flex-wrap items-center justify-end gap-2">{actionSlot?.(user)}</div>
 							</TableCell>
 						</TableRow>
 					))}
@@ -467,41 +455,25 @@ export function UserManagementPanel({
 		<div className="flex flex-col gap-4 px-4 pb-4">
 			<CreateUserDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={refreshUsers} />
 
-			<div className="grid gap-4 md:grid-cols-3">
-				<SummaryCard
-					title="Ожидают подтверждения"
-					value={String(data.pending.length)}
-					description="Старые заявки до закрытия публичной регистрации"
-				/>
-				<SummaryCard
-					title="Активные пользователи"
-					value={String(data.active.length)}
-					description="Могут входить в систему"
-				/>
-				<SummaryCard
-					title="Суперпользователи"
-					value={String(superAdminCount)}
-					description="Имеют доступ к управлению профилями"
-				/>
-			</div>
-
-			<Card>
-				<CardHeader className="flex flex-col gap-3 sm:flex-row items-center justify-between">
-					<div className="flex flex-col gap-1">
-						<CardTitle>Управление доступом</CardTitle>
-					</div>
-					<Button type="button" onClick={() => setCreateOpen(true)}>
-						<UserPlusIcon data-icon="inline-start" />
-						Создать пользователя
-					</Button>
-				</CardHeader>
-				<CardContent>
+			<div>
+				<div>
 					<Tabs defaultValue={data.pending.length > 0 ? "pending" : "active"}>
-						<TabsList>
-							<TabsTrigger value="pending">Ожидают</TabsTrigger>
-							<TabsTrigger value="active">Активные</TabsTrigger>
-							<TabsTrigger value="rejected">Отклонённые</TabsTrigger>
-						</TabsList>
+						<div className="flex flex-col gap-3 sm:flex-row items-center justify-between">
+							<div className="flex gap-4 items-center">
+								<div className="flex flex-col gap-1">
+									<CardTitle>Управление доступом</CardTitle>
+								</div>
+								<TabsList>
+									<TabsTrigger value="pending">Ожидают</TabsTrigger>
+									<TabsTrigger value="active">Активные</TabsTrigger>
+									<TabsTrigger value="rejected">Отклонённые</TabsTrigger>
+								</TabsList>
+							</div>
+							<Button type="button" onClick={() => setCreateOpen(true)}>
+								<UserPlusIcon data-icon="inline-start" />
+								Создать пользователя
+							</Button>
+						</div>
 						<TabsContent value="pending" className="pt-4">
 							<UserTable
 								users={data.pending}
@@ -516,33 +488,21 @@ export function UserManagementPanel({
 									const isBusy = isApproving || isRejecting;
 
 									return (
-										<div className="flex items-center justify-end gap-2">
-											<Button
-												type="button"
-												size="sm"
-												onClick={() => void handleModeration(user.id, "approve")}
+										<ManagedUserActions user={user} menu>
+											<DropdownMenuItem
+												onSelect={() => void handleModeration(user.id, "approve")}
 												disabled={isBusy}>
-												{isApproving ? (
-													<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
-												) : (
-													<CheckIcon data-icon="inline-start" />
-												)}
+												{isApproving ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />}
 												Подтвердить
-											</Button>
-											<Button
-												type="button"
-												size="sm"
+											</DropdownMenuItem>
+											<DropdownMenuItem
 												variant="destructive"
-												onClick={() => void handleModeration(user.id, "reject")}
+												onSelect={() => void handleModeration(user.id, "reject")}
 												disabled={isBusy}>
-												{isRejecting ? (
-													<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
-												) : (
-													<XIcon data-icon="inline-start" />
-												)}
+												{isRejecting ? <LoaderCircleIcon className="animate-spin" /> : <XIcon />}
 												Отклонить
-											</Button>
-										</div>
+											</DropdownMenuItem>
+										</ManagedUserActions>
 									);
 								}}
 							/>
@@ -579,19 +539,18 @@ export function UserManagementPanel({
 													</option>
 												))}
 											</select>
-											<Button
-												type="button"
-												size="sm"
-												variant={nextRole === "super-admin" ? "default" : "outline"}
-												onClick={() => void handleRoleChange(user, nextRole)}
-												disabled={isBusy || isLastSuperAdmin}>
-												{activeAction === actionKey ? (
-													<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
-												) : (
-													<UserCogIcon data-icon="inline-start" />
-												)}
-												{nextRole === "super-admin" ? "Сделать супер" : "Сделать пользователем"}
-											</Button>
+											<ManagedUserActions user={user} menu>
+												<DropdownMenuItem
+													onSelect={() => void handleRoleChange(user, nextRole)}
+													disabled={isBusy || isLastSuperAdmin}>
+													{activeAction === actionKey ? (
+														<LoaderCircleIcon className="animate-spin" />
+													) : (
+														<UserCogIcon />
+													)}
+													{nextRole === "super-admin" ? "Сделать супер" : "Сделать пользователем"}
+												</DropdownMenuItem>
+											</ManagedUserActions>
 										</div>
 									);
 								}}
@@ -603,11 +562,12 @@ export function UserManagementPanel({
 								currentUser={currentUser}
 								emptyTitle="Отклонённых заявок пока нет"
 								emptyDescription="Список появится, если суперпользователь отклонит старую заявку."
+								actionSlot={(user) => <ManagedUserActions user={user} menu />}
 							/>
 						</TabsContent>
 					</Tabs>
-				</CardContent>
-			</Card>
+				</div>
+			</div>
 		</div>
 	);
 }

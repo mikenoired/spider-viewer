@@ -1,6 +1,8 @@
 "use client";
 
 import { useRouter } from "@tanstack/react-router";
+import { EllipsisIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -13,6 +15,13 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,21 +39,52 @@ import type { ManagedUserView } from "@/lib/auth/shared";
 
 type AccountAction = "login" | "password" | "own-password" | "delete";
 
-export function ManagedUserActions({ user }: { user: ManagedUserView }) {
+export function ManagedUserActions({
+	user,
+	menu = false,
+	children,
+}: {
+	user: ManagedUserView;
+	menu?: boolean;
+	children?: ReactNode;
+}) {
 	const [action, setAction] = useState<AccountAction | null>(null);
 	return (
 		<>
-			<Button type="button" size="sm" variant="outline" onClick={() => setAction("login")}>
-				Логин
-			</Button>
-			<Button type="button" size="sm" variant="outline" onClick={() => setAction("password")}>
-				Пароль
-			</Button>
-			{user.role !== "super-admin" ? (
-				<Button type="button" size="sm" variant="destructive" onClick={() => setAction("delete")}>
-					Удалить
-				</Button>
-			) : null}
+			{menu ? (
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button type="button" size="icon" variant="ghost" aria-label={`Действия для ${user.login}`}>
+							<EllipsisIcon aria-hidden="true" />
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end">
+						{children}
+						{children ? <DropdownMenuSeparator /> : null}
+						<DropdownMenuItem onSelect={() => setAction("login")}>Логин</DropdownMenuItem>
+						<DropdownMenuItem onSelect={() => setAction("password")}>Пароль</DropdownMenuItem>
+						{user.role !== "super-admin" ? (
+							<DropdownMenuItem variant="destructive" onSelect={() => setAction("delete")}>
+								Удалить
+							</DropdownMenuItem>
+						) : null}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			) : (
+				<>
+					<Button type="button" size="sm" variant="outline" onClick={() => setAction("login")}>
+						Логин
+					</Button>
+					<Button type="button" size="sm" variant="outline" onClick={() => setAction("password")}>
+						Пароль
+					</Button>
+					{user.role !== "super-admin" ? (
+						<Button type="button" size="sm" variant="destructive" onClick={() => setAction("delete")}>
+							Удалить
+						</Button>
+					) : null}
+				</>
+			)}
 			{action ? <AccountActionDialog action={action} user={user} onClose={() => setAction(null)} /> : null}
 		</>
 	);
