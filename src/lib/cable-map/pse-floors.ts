@@ -5,8 +5,9 @@ export const pseUnknownFloor: PseFloor = {
 	levelOrder: Number.MIN_SAFE_INTEGER,
 };
 
-const reactorFloors = [45.6, 41.4, 36.6, 33.6, 28.8, 24.6, 24, 19.2, 16.6, 13.2, 6.6, 3.6, 0, -4.2];
-const containmentFloors = [36.6, 33.6, 29.4, 25.7, 19.34, 13.2];
+export const reactorFloors = [45.6, 41.4, 36.6, 33.6, 28.8, 24.6, 24, 19.2, 16.6, 13.2, 6.6, 3.6, 0, -4.2];
+export const containmentFloors = [36.6, 33.6, 29.4, 25.7, 19.34, 13.2];
+export const floorLimits = { unit: 50.4, containment: 45 } as const;
 const containmentRoom = /^[ГG][АA]/i;
 
 export function getPseRoomKey(room: string, zone?: string) {
@@ -17,13 +18,13 @@ function isContainmentRoom(room: string, zone?: string) {
 	return zone === undefined ? containmentRoom.test(room) : zone === "ГО";
 }
 
-function getFloorMark(containment: boolean, value: unknown) {
+export function getFloorMark(containment: boolean, value: unknown) {
 	const height = String(value ?? "")
 		.trim()
 		.replace(",", ".");
 	if (typeof value !== "number" && !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(height)) return;
 	const z = Number(height);
-	if (!Number.isFinite(z) || z >= (containment ? 45 : 50.4)) return;
+	if (!Number.isFinite(z) || z >= (containment ? floorLimits.containment : floorLimits.unit)) return;
 	return (containment ? containmentFloors : reactorFloors).find((mark) => mark <= z);
 }
 

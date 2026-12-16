@@ -219,6 +219,7 @@ export type GraphBucketView = {
 };
 
 export type GraphCableView = {
+	route?: string;
 	toZone?: string;
 	id: string;
 	cableLabel: string;
