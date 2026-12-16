@@ -1,14 +1,30 @@
 "use client";
 
 import { useRouter } from "@tanstack/react-router";
-import { ClipboardListIcon, LoaderCircleIcon, MessageSquarePlusIcon, UserIcon } from "lucide-react";
+import {
+	BellIcon,
+	ChevronDownIcon,
+	ClipboardListIcon,
+	Flame,
+	LoaderCircleIcon,
+	MessageSquarePlusIcon,
+	UserIcon,
+} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuLabel,
+	DropdownMenuSeparator,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import type { AuthSession, UserDepartment } from "@/lib/auth/shared";
 import { departmentLabels } from "@/lib/auth/shared";
 import {
@@ -27,6 +43,7 @@ import {
 	type PriorityRoomListView,
 	taskPriorities,
 } from "@/lib/cable-map/shared";
+import { cn } from "@/lib/utils";
 
 import { RemarkDetails } from "./remark-details";
 import { TaskAttachments } from "./task-attachments";
@@ -82,6 +99,41 @@ function getDisplayFileName(fileName?: string | null) {
 	return fileName?.replace(/\s*\(демо\)\s*$/iu, "") || "Карточка списка";
 }
 
+const priorityLabels: Record<PriorityRoomListView["priority"], string> = {
+	high: "Высокий",
+	normal: "Обычный",
+	low: "Низкий",
+};
+
+const priorityBadgeClasses: Record<PriorityRoomListView["priority"], string> = {
+	high: "border-red-500/60 bg-red-500/10 text-red-700 dark:text-red-300",
+	normal: "border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+	low: "border-sky-500/60 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+};
+
+function NotificationMessage({ message }: { message: string }) {
+	const match = /^Список «(.+)» переведён в этап «(.+)»\.$/u.exec(message);
+	if (!match) return message;
+
+	return (
+		<span className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5">
+			<span
+				title={match[1]}
+				className="min-w-0 truncate rounded-md border bg-background px-2 py-1 text-sm leading-5 whitespace-nowrap">
+				{match[1]}
+			</span>
+			<span aria-hidden="true" className="text-muted-foreground">
+				→
+			</span>
+			<span
+				title={match[2]}
+				className="min-w-0 truncate rounded-md border border-primary/30 bg-primary/10 px-2 py-1 text-sm leading-5 whitespace-nowrap">
+				{match[2]}
+			</span>
+		</span>
+	);
+}
+
 function getActions(list: PriorityRoomListView, session: AuthSession): ActionItem[] {
 	if (session.role === "super-admin")
 		return columns
@@ -119,64 +171,123 @@ function ListCard({
 	onOpen: (list: PriorityRoomListView) => void;
 }) {
 	const actions = getActions(list, session);
+	const moveActions = actions.filter((item) => item.action === "move");
+	const otherActions = actions.filter((item) => item.action !== "move");
+	const progress =
+		list.roomCount > 0 ? Math.min(100, Math.round((list.completedItemCount / list.roomCount) * 100)) : 0;
+
 	return (
-		<div
-			id={`kanban-task-${list.id}`}
-			className={`min-w-0 rounded-lg border bg-background p-3 shadow-sm ${
-				list.priority === "high"
-					? "border-red-400"
-					: list.priority === "low"
-						? "border-blue-300"
-						: "border-amber-300"
-			}`}>
-			<div className="flex items-start justify-between gap-2">
-				<div className="min-w-0 flex-1">
-					<div className="truncate text-sm font-semibold">
-						{list.taskCode ? `${list.taskCode} · ` : ""}
-						{list.title}
+		<div id={`kanban-task-${list.id}`} className="min-w-0 rounded-xl border bg-card p-3">
+			<div
+				className="min-w-0 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+				role="button"
+				tabIndex={0}
+				aria-label={`Открыть карточку «${list.title}»`}
+				onClick={() => onOpen(list)}
+				onKeyDown={(event) => {
+					if (event.key !== "Enter" && event.key !== " ") return;
+					event.preventDefault();
+					onOpen(list);
+				}}>
+				<div className="text-base font-semibold leading-snug">{list.title}</div>
+
+				<div className="mt-3 space-y-3">
+					<div className="flex flex-wrap items-center gap-2">
+						<Badge
+							variant="outline"
+							className={cn(
+								"h-7 rounded-md px-2.5 text-sm font-medium",
+								priorityBadgeClasses[list.priority]
+							)}>
+							<Flame aria-hidden="true" className="size-4" />
+							{priorityLabels[list.priority]}
+						</Badge>
+						{list.parentListId ? (
+							<span className="rounded-md bg-muted/60 px-2 py-1 text-xs text-muted-foreground">
+								Часть исходной карточки
+							</span>
+						) : null}
 					</div>
-					<div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-						<UserIcon className="size-3.5 shrink-0" />
-						<span className="truncate">Автор: {list.authorName}</span>
+
+					<div className="space-y-1.5">
+						<div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+							<span>Прогресс</span>
+							<span className="tabular-nums text-foreground">
+								{list.completedItemCount} из {list.roomCount}
+							</span>
+						</div>
+						<div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+							<div className="h-full rounded-full bg-foreground/60" style={{ width: `${progress}%` }} />
+						</div>
 					</div>
+
+					<div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+						<span className="rounded-md bg-muted/60 px-2 py-1 text-foreground/90">
+							{list.authorName} · {departmentLabels[list.senderDepartment]}
+						</span>
+						<span aria-hidden="true">→</span>
+						<span className="rounded-md bg-muted/60 px-2 py-1 text-foreground/90">
+							{list.recipientDepartment ? departmentLabels[list.recipientDepartment] : "—"}
+						</span>
+					</div>
+
+					<div className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
+						<UserIcon aria-hidden="true" className="size-4 shrink-0" />
+						<span className="truncate">
+							Ответственный:{" "}
+							<span className="text-foreground/90">{list.responsibleLogin ?? "не назначен"}</span>
+						</span>
+					</div>
+
+					{list.commentCount > 0 || list.remarkCount > 0 ? (
+						<div className="text-xs text-muted-foreground">
+							{list.commentCount > 0 ? `${list.commentCount} комментариев` : null}
+							{list.commentCount > 0 && list.remarkCount > 0 ? " · " : null}
+							{list.remarkCount > 0 ? `${list.remarkCount} замечаний` : null}
+						</div>
+					) : null}
 				</div>
-				<Badge variant="outline" className="shrink-0">
-					{list.roomCount}
-				</Badge>
 			</div>
-			<div className="mt-2 grid grid-cols-1 gap-1 text-xs wrap-anywhere text-muted-foreground">
-				<span>
-					Приоритет: {list.priority === "high" ? "высокий" : list.priority === "low" ? "низкий" : "обычный"}
-				</span>
-				<span>
-					Прогресс: {list.completedItemCount} из {list.roomCount}
-				</span>
-				{list.parentListId ? <span>Часть исходной карточки</span> : null}
-				<span>Отправитель: {departmentLabels[list.senderDepartment]}</span>
-				<span>Получатель: {list.recipientDepartment ? departmentLabels[list.recipientDepartment] : "—"}</span>
-				<span>Ответственный: {list.responsibleLogin ?? "не назначен"}</span>
-				<span>
-					Комментариев: {list.commentCount} · замечаний: {list.remarkCount}
-				</span>
-			</div>
-			<div className="mt-3 flex flex-wrap gap-1">
-				<Button type="button" size="sm" variant="secondary" onClick={() => onOpen(list)}>
-					Открыть
-				</Button>
-				{actions.map((item) => (
-					<Button
-						key={`${item.action}:${item.status ?? ""}`}
-						type="button"
-						size="sm"
-						variant="outline"
-						className="h-auto min-h-7 max-w-full py-1 wrap-anywhere whitespace-normal"
-						disabled={pending}
-						onClick={() => onTransition(list, item.action, item.status)}>
-						{pending ? <LoaderCircleIcon className="animate-spin" /> : null}
-						{item.label}
-					</Button>
-				))}
-			</div>
+
+			{otherActions.length > 0 || moveActions.length > 0 ? (
+				<div className="mt-4 flex flex-wrap gap-2 border-t pt-3">
+					{otherActions.map((item) => (
+						<Button
+							key={`${item.action}:${item.status ?? ""}`}
+							type="button"
+							size="sm"
+							variant="outline"
+							className="h-auto min-h-9 max-w-full justify-start py-1.5 text-left leading-tight whitespace-normal wrap-break-word"
+							disabled={pending}
+							onClick={() => onTransition(list, item.action, item.status)}>
+							{pending ? <LoaderCircleIcon className="animate-spin" /> : null}
+							{item.label}
+						</Button>
+					))}
+					{moveActions.length > 0 ? (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button type="button" size="sm" variant="outline" className="h-9 w-full justify-between">
+									<span>Переместить в другой столбец</span>
+									<ChevronDownIcon aria-hidden="true" className="size-4" />
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent align="start">
+								<DropdownMenuLabel>Переместить в</DropdownMenuLabel>
+								<DropdownMenuSeparator />
+								{moveActions.map((item) => (
+									<DropdownMenuItem
+										key={`${item.action}:${item.status ?? ""}`}
+										disabled={pending}
+										onSelect={() => onTransition(list, item.action, item.status)}>
+										{item.label}
+									</DropdownMenuItem>
+								))}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : null}
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -640,7 +751,12 @@ export function InstallationKanbanBoard({
 					column.status,
 					lists
 						.filter((list) => list.status === column.status)
-						.sort((a, b) => getPriorityRank(a.priority) - getPriorityRank(b.priority)),
+						.sort(
+							(a, b) =>
+								getPriorityRank(a.priority) - getPriorityRank(b.priority) ||
+								a.title.localeCompare(b.title, "ru", { sensitivity: "base" }) ||
+								a.id.localeCompare(b.id)
+						),
 				])
 			) as Record<PriorityListKanbanStatus, PriorityRoomListView[]>,
 		[lists]
@@ -681,65 +797,95 @@ export function InstallationKanbanBoard({
 		<>
 			<Card id="kanban" className="min-w-0">
 				<CardHeader className="grid-cols-1 wrap-anywhere">
-					<CardTitle className="flex items-center gap-2">
-						<ClipboardListIcon className="size-4" />
-						Kanban списков кабелей
-					</CardTitle>
-					<CardDescription>
-						Доска хранит задачи независимо от активного снимка карты. Переходы дополнительно проверяются на
-						сервере по роли и подразделению.
-					</CardDescription>
-					{notifications.length > 0 ? (
-						<div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
-							<div className="font-medium">Уведомления</div>
-							{notifications.slice(0, 5).map((notification) => {
-								if (notification.type === "remark_assigned") {
-									return notification.remarkId ? (
-										<RemarkDetails
-											key={notification.id}
-											remarkId={notification.remarkId}
-											label={notification.message}
-											className="rounded border bg-background p-2"
-										/>
-									) : (
-										<div key={notification.id}>Замечание недоступно.</div>
-									);
-								}
-
-								const target = notification.listId
-									? lists.find((list) => list.id === notification.listId)
-									: null;
-
-								return target ? (
-									<Button
-										key={notification.id}
-										type="button"
-										variant="ghost"
-										className="h-auto justify-start whitespace-normal px-0 text-left"
-										onClick={() => setSelectedList(target)}>
-										{notification.message}
-									</Button>
+					<div className="flex items-center justify-between gap-3">
+						<CardTitle className="flex items-center gap-2">
+							<ClipboardListIcon className="size-4" />
+							Kanban списков кабелей
+						</CardTitle>
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									type="button"
+									variant="outline"
+									size="icon"
+									className="relative shrink-0"
+									aria-label={`Уведомления: ${notifications.length}`}>
+									<BellIcon aria-hidden="true" />
+									{notifications.length > 0 ? (
+										<span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">
+											{notifications.length > 9 ? "9+" : notifications.length}
+										</span>
+									) : null}
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent
+								align="end"
+								className="max-h-80 w-[min(42rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] overflow-y-auto">
+								<DropdownMenuLabel>Уведомления</DropdownMenuLabel>
+								<DropdownMenuSeparator />
+								{notifications.length === 0 ? (
+									<div className="px-2 py-3 text-sm text-muted-foreground">Новых уведомлений нет.</div>
 								) : (
-									<div key={notification.id}>{notification.message}</div>
-								);
-							})}
-						</div>
-					) : null}
+									notifications.slice(0, 5).map((notification) => {
+										if (notification.type === "remark_assigned") {
+											return notification.remarkId ? (
+												<RemarkDetails
+													key={notification.id}
+													remarkId={notification.remarkId}
+													label={notification.message}
+													className="rounded-md border bg-background p-2 text-sm"
+												/>
+											) : (
+												<div
+													key={notification.id}
+													className="rounded-md border bg-muted/40 px-2 py-1.5 text-sm">
+													Замечание недоступно.
+												</div>
+											);
+										}
+
+										const target = notification.listId
+											? lists.find((list) => list.id === notification.listId)
+											: null;
+
+										return target ? (
+											<DropdownMenuItem
+												key={notification.id}
+												className="h-auto p-1"
+												onSelect={() => setSelectedList(target)}>
+												<NotificationMessage message={notification.message} />
+											</DropdownMenuItem>
+										) : (
+											<div
+												key={notification.id}
+												className="rounded-md border bg-muted/40 px-2 py-1.5 text-sm">
+												<NotificationMessage message={notification.message} />
+											</div>
+										);
+									})
+								)}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					</div>
 				</CardHeader>
-				<CardContent className="overflow-x-auto">
-					<div className="grid grid-cols-[repeat(5,minmax(11rem,1fr))] gap-3">
+				<CardContent className="overflow-x-auto pb-4">
+					<div className="grid grid-cols-[repeat(5,minmax(18rem,1fr))] gap-4">
 						{columns.map((column) => (
 							<div
 								key={column.status}
-								className={`flex min-h-72 min-w-0 flex-col rounded-lg border ${column.className}`}>
-								<div className="border-b p-3">
-									<div className="flex items-start justify-between gap-2 text-sm font-semibold">
+								className={`flex min-h-72 min-w-0 flex-col rounded-xl border ${column.className}`}>
+								<div className="py-2 pl-3 pr-2">
+									<div className="flex items-start justify-between gap-1 text-sm font-semibold">
 										<span>{column.title}</span>
-										<Badge variant="secondary">{listsByStatus[column.status].length}</Badge>
+										<Badge
+											variant="outline"
+											className="h-6 min-w-6 justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums">
+											{listsByStatus[column.status].length}
+										</Badge>
 									</div>
-									<div className="mt-1 text-xs text-muted-foreground">{column.description}</div>
+									<div className="text-xs text-muted-foreground">{column.description}</div>
 								</div>
-								<div className="grid flex-1 grid-cols-1 content-start gap-2 p-3">
+								<div className="grid flex-1 grid-cols-1 content-start gap-3 p-2 pt-0">
 									{listsByStatus[column.status].map((list) => (
 										<ListCard
 											key={list.id}
