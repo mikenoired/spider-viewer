@@ -8,7 +8,8 @@ export const Route = createFileRoute("/app/complaints")({
 	beforeLoad: () => {
 		if (!COMPLAINTS_ENABLED) throw redirect({ to: "/app" });
 	},
-	loader: async ({ context }) => (context.auth?.role === "super-admin" ? await listComplaints() : []),
+	loader: async ({ context, abortController }) =>
+		context.auth?.role === "super-admin" ? await listComplaints({ signal: abortController.signal }) : [],
 	component: RoutePage,
 });
 

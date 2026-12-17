@@ -9,13 +9,21 @@ import * as Xlsx from "xlsx";
 import type { AuthSession } from "@/lib/auth/shared";
 import { saveCableProgressChanges } from "@/lib/cable-map/history.server";
 import { ensureCanonicalCableBase, importWorkbookFromFormData } from "@/lib/cable-map/import.server";
+import { acceptedItems } from "@/lib/cable-map/installation-state.server";
 import {
 	getActiveDashboardData,
 	getDemolitionImportSummary,
 	getDemolitionKanbanData,
+	getInstallationMapRevision,
 } from "@/lib/cable-map/queries.server";
 import { getRemarksData } from "@/lib/cable-map/remarks.server";
-import { importCableTaskListFromFormData, transitionKanbanTask } from "@/lib/cable-map/task-workflow.server";
+import {
+	importCableTaskListFromFormData,
+	revertKanbanTaskEvent,
+	splitKanbanTask,
+	transitionKanbanTask,
+	updateTaskItemCompletion,
+} from "@/lib/cable-map/task-workflow.server";
 import * as schema from "@/lib/db/schema";
 import {
 	applyInstallationPendingGroup,
@@ -65,7 +73,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		await client?.close();
 	});
 
-	async function list(status: "formed" | "adjustment" = "formed") {
+	async function list(status: "formed" | "adjustment" | "done" = "formed") {
 		return (
 			await db
 				.insert(schema.priorityRoomLists)
@@ -405,6 +413,205 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 			}),
 		];
 	}
+	it("shows only accepted cable paths and records commissioning per accepted item", async () => {
+		const curator: AuthSession = { ...other, department: "curator" };
+		await db.update(schema.users).set({ department: "curator" }).where(eq(schema.users.id, other.id));
+		await importWorkbookFromFormData(workbook(mapRows(3)), master);
+		const ids = (await db.select().from(schema.cables).orderBy(schema.cables.cableLabel)).map((c) => c.id);
+		const card = await list();
+		await db.insert(schema.cableListItems).values(ids.map((cableId) => ({ listId: card.id, cableId })));
+		const states = async () =>
+			(await getActiveDashboardData()).levels
+				.flatMap((level) => [...level.dirtyGroups, ...level.cleanGroups])
+				.flatMap((group) => group.primaryRooms.flatMap((room) => room.cables))
+				.sort((a, b) => a.cableLabel.localeCompare(b.cableLabel))
+				.map((c) => c.installationStatus);
+		const complete = (cableId: string) =>
+			updateTaskItemCompletion({ listId: card.id, cableId, isCompleted: true }, skm);
+		await transitionKanbanTask({ listId: card.id, action: "accept" }, skm);
+		for (const id of ids) await complete(id);
+		await transitionKanbanTask({ listId: card.id, action: "complete" }, skm);
+		await db.update(schema.cables).set({ progress: 100 });
+		expect(await states()).toEqual([undefined, undefined, undefined]);
+		const child = await splitKanbanTask(
+			{ listId: card.id, rejectedCableIds: [ids[2]!], remark: "Повторить монтаж" },
+			curator
+		);
+		expect(await states()).toEqual(["mounted", "mounted", undefined]);
+		const adjust = (cableId: string, actor = commissioning, isCompleted = true) =>
+			updateTaskItemCompletion({ listId: child.id, cableId, stage: "commissioning", isCompleted }, actor);
+		await expect(adjust(ids[0]!, skm)).rejects.toThrow();
+		await expect(adjust(ids[2]!)).rejects.toThrow();
+		const beforeCommissioning = await getInstallationMapRevision();
+		await Promise.all([adjust(ids[0]!), adjust(ids[0]!)]);
+		const afterCommissioning = await getInstallationMapRevision();
+		expect(afterCommissioning).not.toBe(beforeCommissioning);
+		await adjust(ids[0]!);
+		expect(await getInstallationMapRevision()).toBe(afterCommissioning);
+		expect(await states()).toEqual(["commissioned", "mounted", undefined]);
+		const finish = () =>
+			transitionKanbanTask({ listId: child.id, action: "move", status: "done" }, commissioning);
+		await expect(finish()).rejects.toThrow(/наладк/);
+		await adjust(ids[0]!, commissioning, false);
+		expect(await states()).toEqual(["mounted", "mounted", undefined]);
+		await expect(
+			updateTaskItemCompletion(
+				{ listId: child.id, stage: "commissioning", cableId: ids[0]!, cableIds: ids, isCompleted: true },
+				commissioning
+			)
+		).rejects.toThrow();
+		expect(await states()).toEqual(["mounted", "mounted", undefined]);
+		await updateTaskItemCompletion(
+			{
+				listId: child.id,
+				stage: "commissioning",
+				cableId: ids[0]!,
+				cableIds: ids.slice(0, 2),
+				isCompleted: true,
+			},
+			commissioning
+		);
+		await finish();
+		await expect(adjust(ids[1]!, commissioning, false)).rejects.toThrow();
+		await complete(ids[2]!);
+		await transitionKanbanTask({ listId: card.id, action: "complete" }, skm);
+		await expect(transitionKanbanTask({ listId: card.id, action: "return" }, curator)).rejects.toThrow();
+		await transitionKanbanTask({ listId: card.id, action: "return", reason: "Уточнить крепление" }, curator);
+		await expect(transitionKanbanTask({ listId: card.id, action: "complete" }, skm)).rejects.toThrow();
+		await complete(ids[2]!);
+		await transitionKanbanTask({ listId: card.id, action: "complete" }, skm);
+		await transitionKanbanTask({ listId: card.id, action: "confirm" }, curator);
+		expect(await states()).toEqual(["commissioned", "commissioned", "mounted"]);
+		await importWorkbookFromFormData(workbook(mapRows(3)), master);
+		expect(await states()).toEqual(["commissioned", "commissioned", "mounted"]);
+		const [proof] = await db
+			.select()
+			.from(schema.taskEvents)
+			.where(eq(schema.taskEvents.eventType, "confirm"));
+		await revertKanbanTaskEvent({ listId: card.id, eventId: proof!.id }, master);
+		expect(await states()).toEqual(["commissioned", "commissioned", undefined]);
+	});
+
+	it("does not grant installation for direct imports or manual list moves", async () => {
+		await importWorkbookFromFormData(workbook(mapRows(1)), master);
+		const [cable] = await db.select().from(schema.cables);
+		const card = await list("adjustment");
+		await db.insert(schema.cableListItems).values({ listId: card.id, cableId: cable!.id, isCompleted: true });
+		await expect(
+			updateTaskItemCompletion(
+				{ listId: card.id, cableId: cable!.id, stage: "commissioning", isCompleted: true },
+				commissioning
+			)
+		).rejects.toThrow();
+		for (const actor of [master, commissioning]) {
+			await expect(
+				transitionKanbanTask({ listId: card.id, action: "move", status: "done" }, actor)
+			).rejects.toThrow(/приёмк/);
+		}
+		const { levels } = await getActiveDashboardData();
+		expect(
+			levels
+				.flatMap((l) => [...l.cleanGroups, ...l.dirtyGroups])
+				.flatMap((g) => g.primaryRooms.flatMap((r) => r.cables.map((c) => c.installationStatus)))
+		).toEqual([undefined]);
+	});
+	it("credits only explicitly reconciled items from a closed legacy scan and supports revocation", async () => {
+		await importWorkbookFromFormData(workbook(mapRows(2)), master);
+		const ids = (await db.select().from(schema.cables)).map((c) => c.id);
+		const { id: listId } = await list("done");
+		await db
+			.insert(schema.cableListItems)
+			.values(ids.map((cableId) => ({ listId, cableId, isCompleted: true })));
+		await db.insert(schema.taskEvents).values({
+			listId,
+			eventType: "move",
+			message: "Legacy move",
+			payload: { fromStatus: "adjustment", toStatus: "done" },
+		});
+		expect(await acceptedItems(db, listId)).toHaveLength(0);
+		const [entry] = await db
+			.insert(schema.taskEvents)
+			.values({
+				listId,
+				eventType: "historical_commissioning",
+				message: "Reviewed historical scan",
+				payload: { mountedCableIds: [ids[0]], sourceUploadId: randomUUID() },
+			})
+			.returning();
+		expect(await acceptedItems(db, listId)).toEqual([
+			{ cableId: ids[0], approvalId: entry!.id, commissioned: true },
+		]);
+		await db
+			.update(schema.taskEvents)
+			.set({ revertedAt: new Date() })
+			.where(eq(schema.taskEvents.id, entry!.id));
+		expect(await acceptedItems(db, listId)).toHaveLength(0);
+	});
+	it("validates the whole mounting batch and restores rejected marks only on an explicit undo", async () => {
+		await importWorkbookFromFormData(workbook(mapRows(2)), master);
+		const ids = (await db.select().from(schema.cables)).map((c) => c.id);
+		const { id: listId } = await list();
+		await db.insert(schema.cableListItems).values(ids.map((cableId) => ({ listId, cableId })));
+		await transitionKanbanTask({ listId, action: "accept" }, skm);
+		const mark = (cableIds: string[]) =>
+			updateTaskItemCompletion(
+				{ listId, cableId: ids[0]!, cableIds, stage: "mounting", isCompleted: true },
+				skm
+			);
+		await expect(mark([...ids, randomUUID()])).rejects.toThrow();
+		expect((await db.select().from(schema.cableListItems)).every((i) => !i.isCompleted)).toBe(true);
+		await mark(ids);
+		await transitionKanbanTask({ listId, action: "complete" }, skm);
+		await transitionKanbanTask({ listId, action: "return", reason: "Крепление" }, master);
+		const [rejection] = await db
+			.select()
+			.from(schema.taskEvents)
+			.where(eq(schema.taskEvents.eventType, "return"));
+		expect(rejection!.payload.reason).toBe("Крепление");
+		const undo = () => revertKanbanTaskEvent({ listId, eventId: rejection!.id }, master);
+		const reverted = await Promise.allSettled([undo(), undo()]);
+		expect(reverted.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+		const restored = await db.select().from(schema.cableListItems);
+		expect(
+			restored.filter((item) => item.isCompleted && item.completedByUserId === skm.id && item.completedAt)
+		).toHaveLength(2);
+		const approve = () => transitionKanbanTask({ listId, action: "confirm" }, master);
+		const approvals = await Promise.allSettled([approve(), approve()]);
+		expect(approvals.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+		expect(await acceptedItems(db, listId)).toHaveLength(2);
+		await transitionKanbanTask({ listId, action: "return", reason: "Повторить испытания" }, master);
+		await transitionKanbanTask({ listId, action: "move", status: "adjustment" }, master);
+		expect(await acceptedItems(db, listId)).toHaveLength(0);
+	});
+
+	it("splits a large review once, preserving accepted items and the rejection reason", async () => {
+		const { id: listId } = await list();
+		await db.execute(sql`
+			with inserted as (
+				insert into cables (external_key,cable_label)
+				select 'large-' || n, 'cable-' || n from generate_series(1,9001) as n returning id
+			)
+			insert into cable_list_items (list_id,cable_id,is_completed,completed_at,completed_by_user_id)
+			select ${listId},id,true,now(),${skm.id} from inserted
+		`);
+		await transitionKanbanTask({ listId, action: "move", status: "curator_review" }, master);
+		const [rejected, retained] = await db.select().from(schema.cableListItems).limit(2);
+		const split = () =>
+			splitKanbanTask({ listId, rejectedCableIds: [rejected!.cableId], remark: "Замена" }, master);
+		const outcomes = await Promise.allSettled([split(), split()]);
+		const successes = outcomes.filter((result) => result.status === "fulfilled");
+		expect(successes).toHaveLength(1);
+		const child = successes[0]!.value;
+		expect(await acceptedItems(db, child.id)).toHaveLength(9000);
+		const [moved] = await db
+			.select()
+			.from(schema.cableListItems)
+			.where(eq(schema.cableListItems.id, retained!.id));
+		expect(moved?.listId).toBe(child.id);
+		const [event] = await db.select().from(schema.taskEvents).where(eq(schema.taskEvents.eventType, "split"));
+		expect(event!.payload.reason).toBe("Замена");
+	}, 30_000);
+
 	it("places PSE destinations on their own floor and preserves cable progress on reimport", async () => {
 		const headers = [
 			"Наименование",

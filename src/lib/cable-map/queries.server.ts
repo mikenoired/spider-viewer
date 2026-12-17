@@ -20,6 +20,7 @@ import {
 } from "@/lib/db/schema";
 import { enToRuVisual } from "@/lib/utils";
 
+import { installationStates } from "./installation-state.server";
 import type {
 	DashboardData,
 	DateRangeInput,
@@ -28,6 +29,7 @@ import type {
 	GraphManualRoomView,
 	GraphRoomView,
 	HistoryEntryView,
+	InstallationStatus,
 	PriorityKanbanRoomView,
 	PriorityRoomKanbanStatus,
 	PriorityRoomListView,
@@ -162,6 +164,8 @@ async function getDashboardImportedRows(db: DbClient, snapshotId: string) {
 	return db
 		.select({
 			id: importedCableRows.id,
+			cableId: importedCableRows.cableId,
+			priority: sql<boolean>`exists (select 1 from ${cableListItems} i join ${priorityRoomLists} l on l.id=i.list_id where i.cable_id=${importedCableRows.cableId} and l.priority='high')`,
 			graphSide: importedCableRows.graphSide,
 			graphSubzone: importedCableRows.graphSubzone,
 			sourceZone: importedCableRows.fromZone,
@@ -552,6 +556,7 @@ function summarizeZoneConnections(rows: DashboardImportedRow[]): ZoneConnectionV
 function appendImportedCablesToGroups(
 	groups: Map<string, GraphGroupView>,
 	importedRows: DashboardImportedRow[],
+	states: Map<string, InstallationStatus>,
 	showZones?: boolean
 ) {
 	const roomIndex = buildRoomIndex(groups);
@@ -564,7 +569,11 @@ function appendImportedCablesToGroups(
 			continue;
 		}
 
+		const installationStatus = row.cableId ? states.get(row.cableId) : undefined;
 		room.cables.push({
+			...(row.cableId ? { cableId: row.cableId } : {}),
+			...(row.priority ? { priority: true } : {}),
+			...(installationStatus ? { installationStatus } : {}),
 			id: row.id,
 			cableLabel: row.cableLabel,
 			cableJournal: row.cableJournal,
@@ -777,6 +786,16 @@ function buildPriorityKanbanRooms(
 	return rooms.sort((left, right) => compareRoomNames(left.roomName, right.roomName));
 }
 
+// Covers the active import, priority changes, approvals, returns, undo and commissioning.
+export async function getInstallationMapRevision() {
+	const [row] = await getDb().execute<{ revision: string }>(sql`
+  select md5(coalesce((select id::text from import_snapshots where snapshot_kind='demolition' and is_active),'') ||
+   coalesce(string_agg(id::text || updated_at::text || status::text || priority, ',' order by id),'')
+  ) as revision from priority_room_lists
+ `);
+	return row.revision;
+}
+
 export async function getDemolitionKanbanData() {
 	const db = getDb();
 	const [snapshot, lists] = await Promise.all([
@@ -855,18 +874,19 @@ export async function getActiveDashboardData(
 		};
 	}
 
-	const [rows, importedRows, priorityRows, kanbanStateRows] = await Promise.all([
+	const [rows, importedRows, priorityRows, kanbanStateRows, states] = await Promise.all([
 		getDashboardGroupRows(db, snapshot.id),
 		getDashboardImportedRows(db, snapshot.id),
 		getPriorityRoomRows(db, snapshot.id),
 		getPriorityKanbanStateRows(db, snapshot.id),
+		installationStates(db),
 	]);
 	const manualRoomRows = await getDashboardManualRoomRows(db, rows);
 	const copperMassByGroup = buildCopperMassByGroup(importedRows);
 	const priorityAuthorsByRoom = buildPriorityAuthorsByRoom(priorityRows);
 	const kanbanMetaByRoom = await buildPriorityKanbanMetaByRoom(db, kanbanStateRows);
 	const groups = buildGroups(rows, copperMassByGroup, priorityAuthorsByRoom, kanbanMetaByRoom);
-	appendImportedCablesToGroups(groups, importedRows, snapshot.summary.showZones);
+	appendImportedCablesToGroups(groups, importedRows, states, snapshot.summary.showZones);
 	const manualRoomsByGroup = buildManualRoomsByGroup(manualRoomRows);
 	const { levels, allPrimaryRooms, destinationRoomCount } = buildDashboardLevels(
 		groups,

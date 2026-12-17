@@ -15,8 +15,8 @@ type RouterContext = {
 const THEME_INIT_SCRIPT = `(function(){try{var stored=window.localStorage.getItem('theme');var resolved=stored==='dark'?'dark':'light';var root=document.documentElement;root.classList.remove('light','dark');root.classList.add(resolved);root.setAttribute('data-theme',resolved);root.style.colorScheme=resolved;}catch(e){}})();`;
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-	beforeLoad: async () => ({
-		auth: await getCurrentSession(),
+	beforeLoad: async ({ abortController }) => ({
+		auth: await getCurrentSession({ signal: abortController.signal }),
 	}),
 	head: () => ({
 		meta: [

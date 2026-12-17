@@ -14,18 +14,18 @@ export const snapshotKinds = ["demolition", "installation"] as const;
 export type SnapshotKind = (typeof snapshotKinds)[number];
 
 export const snapshotKindLabels = {
-	demolition: "Демонтаж",
+	demolition: "Карта монтажа",
 	installation: "Монтаж",
 } as const satisfies Record<SnapshotKind, string>;
 
 export const mapTitleBySnapshotKind = {
-	demolition: "Демонтаж кабеля САЭ в части 1 канала СБ и НЭ энергоблока № 1",
+	demolition: "Монтаж кабеля САЭ в части 1 канала СБ и НЭ энергоблока № 1",
 	installation: "Монтаж кабеля УСБТ в помещении 1АЭ408/1",
 } as const satisfies Record<SnapshotKind, string>;
 
 export const graphSideLabels = {
-	dirty: "Демонтаж кабеля САЭ со стороны грязной зоны",
-	clean: "Демонтаж кабеля САЭ со стороны чистой зоны",
+	dirty: "Монтаж кабеля САЭ со стороны грязной зоны",
+	clean: "Монтаж кабеля САЭ со стороны чистой зоны",
 } as const;
 type GraphSideLabels = Record<keyof typeof graphSideLabels, string>;
 
@@ -127,6 +127,7 @@ export const kanbanTaskActionSchema = z.enum(["move", "accept", "complete", "con
 export const transitionKanbanTaskSchema = z.object({
 	listId: z.string().uuid(),
 	action: kanbanTaskActionSchema,
+	reason: z.string().trim().min(3).max(4000).optional(),
 	status: priorityListKanbanStatusSchema.optional(),
 	recipientDepartment: userDepartmentSchema.optional(),
 });
@@ -145,6 +146,8 @@ export const createKanbanRemarkSchema = z.object({
 	assignedUserId: z.string().uuid().optional(),
 });
 export const updateTaskItemCompletionSchema = z.object({
+	cableIds: z.array(z.string().uuid()).min(1).max(26000).optional(),
+	stage: z.enum(["mounting", "commissioning"]).optional(),
 	listId: z.string().uuid(),
 	cableId: z.string().uuid(),
 	isCompleted: z.boolean(),
@@ -218,7 +221,11 @@ export type GraphBucketView = {
 	threadCount: number;
 };
 
+export type InstallationStatus = "mounted" | "commissioned";
 export type GraphCableView = {
+	cableId?: string;
+	installationStatus?: InstallationStatus;
+	priority?: boolean;
 	route?: string;
 	toZone?: string;
 	id: string;

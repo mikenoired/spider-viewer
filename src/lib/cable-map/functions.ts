@@ -9,6 +9,7 @@ import {
 	getDemolitionImportSummary,
 	getDemolitionKanbanData,
 	getHistoryEntries,
+	getInstallationMapRevision,
 } from "./queries.server";
 import {
 	createKanbanRemarkSchema,
@@ -32,7 +33,13 @@ import {
 
 export const getDashboardData = createServerFn({ method: "GET" }).handler(async () => {
 	await requireSession();
-	return getActiveDashboardData("demolition");
+	const revision = await getInstallationMapRevision();
+	return { ...(await getActiveDashboardData("demolition")), revision };
+});
+
+export const getMapRevision = createServerFn({ method: "GET" }).handler(async () => {
+	await requireSession();
+	return getInstallationMapRevision();
 });
 
 export const getDemolitionKanban = createServerFn({ method: "GET" }).handler(async () => {

@@ -160,7 +160,7 @@ function SidebarLink({
 	className?: string;
 } & Omit<React.ComponentProps<"a">, "children" | "className" | "href">) {
 	return (
-		<Link {...props} to={linkTo} className={className}>
+		<Link {...props} to={linkTo} activeOptions={{ exact: true, includeSearch: false }} className={className}>
 			<Icon />
 			<span>{label}</span>
 			{linkTo === "/app/complaints" && complaintCount !== 0 ? (
@@ -411,7 +411,7 @@ function getNavigationItems(role: AuthSession["role"]) {
 	}> = [
 		{
 			to: "/app" as const,
-			label: "Карта демонтажа",
+			label: "Карта монтажа",
 			icon: MapIcon,
 		},
 		{
@@ -480,6 +480,6 @@ function getPageTitle(pathname: string) {
 			["/app/backdated", "Изменения задним числом"],
 			["/app/users", "Пользователи"],
 			["/app/database", "Состояние кабелей"],
-		].find(([path]) => pathname.startsWith(path))?.[1] ?? "Карта демонтажа"
+		].find(([path]) => pathname.startsWith(path))?.[1] ?? "Карта монтажа"
 	);
 }

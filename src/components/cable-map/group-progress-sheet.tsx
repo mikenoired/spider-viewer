@@ -14,7 +14,7 @@ import {
 	StarIcon,
 	TriangleAlertIcon,
 } from "lucide-react";
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import {
@@ -48,12 +48,9 @@ import type { GraphCableView, GraphGroupView } from "@/lib/cable-map/shared";
 import { shaftBucketLabels } from "@/lib/cable-map/shared";
 import { cn } from "@/lib/utils";
 
-import { formatMapRoomLabel, sectionRoomGrid } from "./cable-map-view/config";
-
-const sectionRoomRow = cn(
-	sectionRoomGrid,
-	"border-b py-2.5 text-[13px] data-[route=true]:bg-orange-500/10 data-[route=true]:pl-2.5 data-[route=true]:shadow-[inset_3px_0_#f37814] group-data-[compact=true]/model:min-h-11"
-);
+import { formatMapRoomLabel } from "./cable-map-view/config";
+import { MapSelection, roomRow } from "./cable-map-view/section/map-selection";
+import { progressFor, statusLabels } from "./cable-map-view/section/progress";
 
 type DraftCable = GraphCableView;
 
@@ -212,6 +209,7 @@ function GroupProgressTrigger({
 	highlightedRoomId?: string | null;
 	onHoverRoom?: (roomId: string | null) => void;
 }) {
+	const selection = useContext(MapSelection);
 	const mapRooms = group.showDestinationRooms
 		? [...group.primaryRooms, ...group.secondaryRooms]
 		: group.primaryRooms;
@@ -238,16 +236,33 @@ function GroupProgressTrigger({
 							<span
 								key={room.id}
 								title={room.roomName}
+								data-route={selection?.trace?.stops.some((stop) => stop.roomId === room.id)}
 								onMouseEnter={() => onHoverRoom?.(room.id)}
 								onMouseLeave={() => onHoverRoom?.(null)}
 								className={cn(
-									"min-w-0 wrap-anywhere select-none",
+									"min-w-0 wrap-anywhere select-none rounded-sm",
+									selection?.priorityOnly && !room.cables.some((c) => c.priority) && "opacity-30",
+									selection?.trace?.cable.installationStatus === "commissioned"
+										? "data-[route=true]:bg-emerald-500/25 data-[route=true]:ring-2 data-[route=true]:ring-emerald-500"
+										: "data-[route=true]:bg-orange-500/25 data-[route=true]:ring-2 data-[route=true]:ring-orange-500",
 									highlightedRoomId === room.id &&
 										"ring-2 ring-amber-400 ring-offset-1 ring-offset-background",
 									room.priorityAuthors.length > 0 &&
 										"rounded-md bg-amber-100 px-1.5 py-1 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100"
 								)}>
-								<span className="block">{formatMapRoomLabel(room.roomName)}</span>
+								<span className="block">
+									{room.cables.some((c) => c.priority) && <span className="mr-1 text-violet-500">★</span>}
+									{formatMapRoomLabel(room.roomName)}
+									{room.cables.some((c) => c.installationStatus === "mounted") && (
+										<span
+											className="ml-1 inline-block size-2 rounded-full bg-orange-500"
+											title="Смонтирован"
+										/>
+									)}
+									{room.cables.some((c) => c.installationStatus === "commissioned") && (
+										<span className="ml-1 inline-block size-2 rounded-full bg-emerald-500" title="Налажен" />
+									)}
+								</span>
 								{room.priorityAuthors.length > 0 ? (
 									<span className="mt-0.5 block truncate text-[10px] font-medium opacity-80">
 										{room.priorityAuthors.join(", ")}
@@ -383,6 +398,24 @@ function CableProgressEditor({
 						{cable.cableLabel}
 					</div>
 					<Badge variant="outline">{shaftBucketLabels[cable.shaft]}</Badge>
+					{cable.priority && (
+						<Badge variant="outline" className="text-violet-600">
+							Первоочередной
+						</Badge>
+					)}
+					{cable.installationStatus ? (
+						<Badge
+							variant="outline"
+							className={
+								cable.installationStatus === "commissioned"
+									? "text-emerald-700 dark:text-emerald-300"
+									: "text-orange-700 dark:text-orange-300"
+							}>
+							{statusLabels[cable.installationStatus]}
+						</Badge>
+					) : (
+						<span className="text-xs text-muted-foreground">Нет приёмки</span>
+					)}
 					{routeAction && (
 						<Button
 							type="button"
@@ -560,9 +593,25 @@ function GroupProgressTable({
 	);
 }
 
+function RoomProgress({ cables }: { cables: GraphCableView[] }) {
+	const stats = progressFor(cables);
+	return (
+		<>
+			<span
+				className="flex h-1 w-10 overflow-hidden rounded bg-muted"
+				title={"Наладка " + stats.commissionPercent + "%"}>
+				<span className="bg-emerald-500" style={{ width: stats.commissionPercent + "%" }} />
+				<span
+					className="bg-orange-500"
+					style={{ width: stats.mountPercent - stats.commissionPercent + "%" }}
+				/>
+			</span>
+			{stats.mountPercent}%
+		</>
+	);
+}
+
 export const GroupProgressSheet = memo(function GroupProgressSheet({
-	onShowRoute,
-	routeStops,
 	group,
 	canEdit,
 	variant = "default",
@@ -574,8 +623,7 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 }: {
 	group: GraphGroupView;
 	canEdit: boolean;
-	routeStops?: { roomId?: string }[];
-	onShowRoute?: (id: string) => void;
+
 	variant?: "default" | "map" | "section";
 	align?: "left" | "right";
 	className?: string;
@@ -583,6 +631,13 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 	highlightedRoomId?: string | null;
 	onHoverRoom?: (roomId: string | null) => void;
 }) {
+	const selection = useContext(MapSelection);
+	const onShowRoute = selection?.showCable;
+	const routeStops = selection?.trace?.stops;
+	const markedRow =
+		selection?.trace?.cable.installationStatus === "commissioned"
+			? "data-[route=true]:bg-emerald-500/15 data-[route=true]:shadow-[inset_3px_0_#10b981]"
+			: "data-[route=true]:bg-orange-500/15 data-[route=true]:shadow-[inset_3px_0_#f97316]";
 	const router = useRouter();
 	const [open, setOpen] = useState(false);
 	const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
@@ -661,45 +716,48 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 		<>
 			<Sheet open={open} onOpenChange={handleOpenChange}>
 				{variant === "section" ? (
-					<div>
-						{group.primaryRooms.map((room) => (
-							<button
-								key={room.id}
-								type="button"
-								data-route={routeStops?.some((stop) => stop.roomId === room.id)}
-								className={cn(sectionRoomRow, "cursor-pointer hover:bg-sky-500/10")}
-								onClick={() => {
-									setExpandedRoomIds(new Set([room.id]));
-									setOpen(true);
-								}}>
-								<span className="min-w-0 wrap-anywhere font-medium">
-									{room.roomName}
-									{room.priorityAuthors.length > 0 && (
-										<span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
-											<StarIcon className="size-3 shrink-0" />
-											{room.priorityAuthors.join(", ")}
-										</span>
-									)}
-								</span>
-								<span>{room.threadCount}</span>
-								<span className="flex items-center justify-end gap-2">
-									<span className="h-1 w-10 rounded-full bg-muted">
-										<span
-											className="block h-full rounded-full bg-cyan-600"
-											style={{ width: room.progress + "%" }}
-										/>
+					<div className="section-rooms">
+						{group.primaryRooms
+							.filter((room) => !selection?.priorityOnly || room.cables.some((c) => c.priority))
+							.map((room) => (
+								<button
+									key={room.id}
+									type="button"
+									data-route={routeStops?.some((stop) => stop.roomId === room.id)}
+									className={cn(roomRow, markedRow, "min-h-11 cursor-pointer hover:bg-sky-500/10")}
+									onClick={() => {
+										setExpandedRoomIds(new Set([room.id]));
+										setOpen(true);
+									}}>
+									<span className="min-w-0 wrap-anywhere font-medium">
+										{room.cables.some((c) => c.priority) && (
+											<StarIcon
+												aria-label="Первоочередной кабель"
+												className="mr-1 inline size-3.5 text-violet-500"
+											/>
+										)}
+										{room.roomName}
+										{room.priorityAuthors.length > 0 && (
+											<span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300">
+												<StarIcon className="size-3 shrink-0" />
+												{room.priorityAuthors.join(", ")}
+											</span>
+										)}
 									</span>
-									{room.progress}%
-								</span>
-								<ChevronRightIcon className="size-3.5 text-muted-foreground" />
-							</button>
-						))}
-						{group.showDestinationRooms &&
+									<span>{room.threadCount}</span>
+									<span className="flex items-center justify-end gap-2">
+										<RoomProgress cables={room.cables} />
+									</span>
+									<ChevronRightIcon className="size-3.5 text-muted-foreground" />
+								</button>
+							))}
+						{!selection?.priorityOnly &&
+							group.showDestinationRooms &&
 							group.secondaryRooms.map((room) => (
 								<div
 									key={room.id}
 									data-route={routeStops?.some((stop) => stop.roomId === room.id)}
-									className={cn(sectionRoomRow, "text-muted-foreground")}>
+									className={cn(roomRow, markedRow, "text-muted-foreground")}>
 									<span className="wrap-anywhere">
 										<span className="sr-only">Куда </span>→ {room.roomName}
 										{room.priorityAuthors.length > 0 && (
@@ -749,7 +807,7 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 							<Badge variant="outline">Кабелей: {group.cableCount}</Badge>
 							<Badge variant="outline">Ниток: {group.threadCount}</Badge>
 							<Badge variant="outline">Длина: {Math.round(group.totalLength)} м</Badge>
-							<Badge variant="secondary">Средний прогресс: {draftAverageProgress}%</Badge>
+							<Badge variant="secondary">Ручной прогресс: {draftAverageProgress}%</Badge>
 						</div>
 
 						<GroupProgressControls

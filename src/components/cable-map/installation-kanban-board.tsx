@@ -11,7 +11,7 @@ import {
 	NetworkIcon,
 	UserIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,7 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import type { AuthSession, UserDepartment } from "@/lib/auth/shared";
 import { departmentLabels } from "@/lib/auth/shared";
 import {
@@ -77,13 +78,13 @@ const columns: Array<{
 	{
 		status: "curator_review",
 		title: "На проверку куратору",
-		description: "Ожидает проверки ТАИ",
+		description: "Ожидает проверки ТАИ или куратора",
 		className: "border-violet-300 bg-violet-500/5 dark:border-violet-800 dark:bg-violet-400/10",
 	},
 	{
 		status: "adjustment",
 		title: "Список в наладке",
-		description: "Доработка или наладка",
+		description: "Наладка принятых кабелей",
 		className: "border-amber-300 bg-amber-500/5 dark:border-amber-800 dark:bg-amber-400/10",
 	},
 	{
@@ -108,7 +109,7 @@ function getDisplayFileName(fileName?: string | null) {
 }
 
 const priorityLabels: Record<PriorityRoomListView["priority"], string> = {
-	high: "Высокий",
+	high: "Первоочередной",
 	normal: "Обычный",
 	low: "Низкий",
 };
@@ -142,11 +143,27 @@ function NotificationMessage({ message }: { message: string }) {
 	);
 }
 
+function canReview(session: AuthSession, status: PriorityListKanbanStatus) {
+	return (
+		status === "curator_review" &&
+		(session.department === "tai" || session.department === "curator" || session.role === "super-admin")
+	);
+}
+
 function getActions(list: PriorityRoomListView, session: AuthSession): ActionItem[] {
+	const reviewActions: ActionItem[] = canReview(session, list.status)
+		? [
+				{ action: "confirm", label: "Подтвердить" },
+				{ action: "return", label: "Вернуть на доработку" },
+			]
+		: [];
 	if (session.role === "super-admin")
-		return columns
-			.filter((column) => column.status !== list.status)
-			.map((column) => ({ action: "move", status: column.status, label: column.title }));
+		return [
+			...reviewActions,
+			...columns
+				.filter((column) => column.status !== list.status)
+				.map((column) => ({ action: "move" as const, status: column.status, label: column.title })),
+		];
 	if (session.department === "skm" && list.status === "formed")
 		return [{ action: "accept" as const, label: "Взять в работу" }];
 	if (
@@ -155,17 +172,12 @@ function getActions(list: PriorityRoomListView, session: AuthSession): ActionIte
 		list.responsibleLogin === session.login
 	)
 		return [{ action: "complete" as const, label: "Передать смонтированные кабели куратору" }];
-	if ((session.department === "tai" || session.department === "curator") && list.status === "curator_review")
-		return [
-			{ action: "confirm" as const, label: "Подтвердить" },
-			{ action: "return" as const, label: "Вернуть на доработку" },
-		];
 	if (session.department === "commissioning" && list.status === "adjustment")
 		return [{ action: "move" as const, status: "done" as const, label: "Завершить наладку" }];
-	return [];
+	return reviewActions;
 }
 
-function ListCard({
+const ListCard = memo(function ListCard({
 	list,
 	session,
 	pending,
@@ -185,7 +197,7 @@ function ListCard({
 		list.roomCount > 0 ? Math.min(100, Math.round((list.completedItemCount / list.roomCount) * 100)) : 0;
 
 	return (
-		<div id={`kanban-task-${list.id}`} className="min-w-0 rounded-xl border bg-card p-3">
+		<div id={`kanban-task-${list.id}`} className="min-w-0 rounded-xl border bg-card p-3 wrap-anywhere">
 			<div
 				className="min-w-0 cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 				role="button"
@@ -219,7 +231,7 @@ function ListCard({
 
 					<div className="space-y-1.5">
 						<div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-							<span>Прогресс</span>
+							<span>Отметки монтажника</span>
 							<span className="tabular-nums text-foreground">
 								{list.completedItemCount} из {list.roomCount}
 							</span>
@@ -275,13 +287,23 @@ function ListCard({
 					{moveActions.length > 0 ? (
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
-								<Button type="button" size="sm" variant="outline" className="h-9 w-full justify-between">
-									<span>Переместить в другой столбец</span>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									className="h-auto min-h-9 w-full justify-between text-left whitespace-normal">
+									<span>
+										{session.role === "super-admin" ? "Переместить в другой столбец" : "Завершить наладку"}
+									</span>
 									<ChevronDownIcon aria-hidden="true" className="size-4" />
 								</Button>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="start">
-								<DropdownMenuLabel>Переместить в</DropdownMenuLabel>
+								<DropdownMenuLabel>
+									{session.role === "super-admin"
+										? "Переместить без подтверждения работ"
+										: "Подтвердите переход"}
+								</DropdownMenuLabel>
 								<DropdownMenuSeparator />
 								{moveActions.map((item) => (
 									<DropdownMenuItem
@@ -298,18 +320,19 @@ function ListCard({
 			) : null}
 		</div>
 	);
-}
+});
 
 function TaskDialog({
 	list,
 	session,
 	onClose,
 }: {
-	list: PriorityRoomListView | null;
+	list: PriorityRoomListView;
 	session: AuthSession;
 	onClose: () => void;
 }) {
 	const router = useRouter();
+	const [loadError, setLoadError] = useState("");
 	const [task, setTask] = useState<Awaited<ReturnType<typeof getKanbanTaskData>> | null>(null);
 	const [recipients, setRecipients] = useState<Awaited<ReturnType<typeof getTaskRecipients>>>([]);
 	const [comment, setComment] = useState("");
@@ -318,30 +341,32 @@ function TaskDialog({
 	const [selectedCableIds, setSelectedCableIds] = useState<string[]>([]);
 	const [applyToAll, setApplyToAll] = useState(false);
 	const [rejectedCableIds, setRejectedCableIds] = useState<string[]>([]);
-	const [splitRemark, setSplitRemark] = useState("");
+	const [reason, setReason] = useState("");
 	const [department, setDepartment] = useState<UserDepartment>("skm");
 	const [assignedUserId, setAssignedUserId] = useState("");
 	const [pending, setPending] = useState(false);
 
 	useEffect(() => {
-		if (!list) return;
-		setTask(null);
+		let active = true;
 		void Promise.all([getKanbanTaskData({ data: list.id }), getTaskRecipients()])
 			.then(([nextTask, nextRecipients]) => {
+				if (!active) return;
 				setTask(nextTask);
 				setRecipients(nextRecipients);
 			})
-			.catch((error) => toast.error(error instanceof Error ? error.message : "Не удалось открыть карточку."));
-	}, [list]);
+			.catch((error) => {
+				if (active) setLoadError(error instanceof Error ? error.message : "Не удалось открыть карточку.");
+			});
+		return () => {
+			active = false;
+		};
+	}, [list.id]);
 
 	async function refresh() {
-		if (!list) return;
-		const nextTask = await getKanbanTaskData({ data: list.id });
-		setTask(nextTask);
-		await router.invalidate();
+		await Promise.all([getKanbanTaskData({ data: list.id }).then(setTask), router.invalidate()]);
 	}
 	async function addComment() {
-		if (!list || !comment.trim() || pending) return;
+		if (!comment.trim() || pending) return;
 		setPending(true);
 		try {
 			await createTaskComment({ data: { listId: list.id, content: comment } });
@@ -354,7 +379,7 @@ function TaskDialog({
 		}
 	}
 	async function addRemark() {
-		if (!list || !remark.trim() || pending) return;
+		if (!remark.trim() || pending) return;
 		setPending(true);
 		try {
 			await createKanbanRemark({
@@ -377,11 +402,26 @@ function TaskDialog({
 			setPending(false);
 		}
 	}
-	async function setItemCompleted(cableId: string, isCompleted: boolean) {
-		if (!list || pending) return;
+	const commissioning = session.department === "commissioning" && task?.list.status === "adjustment";
+	const remaining = useMemo(
+		() =>
+			commissioning && task
+				? task.items.filter((item) => item.installationStatus === "mounted").map((item) => item.cableId)
+				: [],
+		[commissioning, task]
+	);
+	async function setItemCompleted(cableId: string, isCompleted: boolean, cableIds?: string[]) {
+		if (pending) return;
 		setPending(true);
 		try {
-			await updateTaskItemCompletion({ data: { listId: list.id, cableId, isCompleted } });
+			await updateTaskItemCompletion({
+				data: {
+					listId: list.id,
+					cableId,
+					isCompleted,
+					...(commissioning ? { stage: "commissioning" as const, cableIds } : {}),
+				},
+			});
 			await refresh();
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : "Не удалось изменить позицию.");
@@ -389,25 +429,32 @@ function TaskDialog({
 			setPending(false);
 		}
 	}
-	async function splitList() {
-		if (!list || rejectedCableIds.length === 0 || pending) return;
+
+	const split = rejectedCableIds.length > 0 && rejectedCableIds.length < (task?.items.length ?? 0);
+	async function returnForRevision() {
+		if (reason.trim().length < 3 || pending) return;
 		setPending(true);
 		try {
-			await splitKanbanTask({
-				data: { listId: list.id, rejectedCableIds, remark: splitRemark || undefined },
-			});
-			toast.success("Список разделён: принятая часть передана в наладку.");
+			if (split) {
+				await splitKanbanTask({
+					data: { listId: list.id, rejectedCableIds, remark: reason.trim() },
+				});
+				toast.success("Список разделён. Принятая часть передана в наладку.");
+			} else {
+				await transitionKanbanTask({ data: { listId: list.id, action: "return", reason: reason.trim() } });
+				toast.success("Список возвращён на доработку.");
+			}
 			setRejectedCableIds([]);
-			setSplitRemark("");
+			setReason("");
 			await refresh();
 		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "Не удалось разделить список.");
+			toast.error(error instanceof Error ? error.message : "Не удалось вернуть список на доработку.");
 		} finally {
 			setPending(false);
 		}
 	}
 	async function revertEvent(eventId: string) {
-		if (!list || pending) return;
+		if (pending) return;
 		setPending(true);
 		try {
 			await revertKanbanTaskEvent({ data: { listId: list.id, eventId } });
@@ -421,15 +468,17 @@ function TaskDialog({
 	}
 
 	return (
-		<Dialog open={Boolean(list)} onOpenChange={(open) => !open && onClose()}>
+		<Dialog open onOpenChange={(open) => !open && onClose()}>
 			<DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-none grid-cols-1 overflow-y-auto wrap-anywhere sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] lg:max-w-5xl xl:max-w-6xl">
 				<DialogHeader>
-					<DialogTitle className="pr-8">{getDisplayFileName(list?.fileName)}</DialogTitle>
+					<DialogTitle className="pr-8">{getDisplayFileName(list.fileName)}</DialogTitle>
 					<DialogDescription>
 						Состояние задачи, кабели, комментарии, замечания и история сохраняются на сервере.
 					</DialogDescription>
 				</DialogHeader>
-				{task ? (
+				{loadError ? (
+					<p role="alert">{loadError}</p>
+				) : task ? (
 					<div className="grid grid-cols-1 gap-4">
 						<div className="grid gap-2 rounded-lg border p-3 text-sm sm:grid-cols-2">
 							<span>Статус: {columns.find((column) => column.status === task.list.status)?.title}</span>
@@ -459,9 +508,22 @@ function TaskDialog({
 							</div>
 						) : null}
 						<section className="grid gap-2">
-							<h3 className="font-medium">Кабели ({task.items.length})</h3>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<h3 className="font-medium">Кабели ({task.items.length})</h3>
+								{commissioning && remaining.length > 0 ? (
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										disabled={pending}
+										onClick={() => void setItemCompleted(remaining[0], true, remaining)}>
+										Отметить наладку всех принятых ({remaining.length})
+									</Button>
+								) : null}
+							</div>
 							<CableGroups
 								items={task.items}
+								commissioning={commissioning}
 								pending={pending}
 								canEdit={
 									task.list.status === "in_progress" &&
@@ -471,20 +533,20 @@ function TaskDialog({
 								onChange={setItemCompleted}
 							/>
 						</section>
-						{(session.department === "tai" ||
-							session.department === "curator" ||
-							session.role === "super-admin") &&
-						task.list.status === "curator_review" ? (
+						{canReview(session, task.list.status) ? (
 							<section className="grid gap-2 rounded-lg border p-3">
-								<h3 className="font-medium">Частичная приёмка</h3>
+								<h3 className="font-medium">Возврат и частичная приёмка</h3>
 								<p className="text-sm text-muted-foreground">
-									Отметьте непринимаемые позиции: остальные будут переданы дочерней карточкой в наладку.
+									Для возврата всего списка укажите причину. Для частичной приёмки отметьте только
+									возвращаемые кабели. Остальные будут приняты и переданы в наладку.
 								</p>
 								<div className="max-h-40 overflow-auto text-sm">
 									{task.items.map((item) => (
 										<label key={item.id} className="flex items-center gap-2 py-1">
 											<input
 												type="checkbox"
+												disabled={pending}
+												aria-label={`Вернуть на доработку, ${item.cableLabel}`}
 												checked={rejectedCableIds.includes(item.cableId)}
 												onChange={(event) =>
 													setRejectedCableIds((current) =>
@@ -500,18 +562,21 @@ function TaskDialog({
 								</div>
 								<textarea
 									className="min-h-16 rounded-md border bg-background p-2"
-									value={splitRemark}
-									onChange={(event) => setSplitRemark(event.target.value)}
-									placeholder="Замечание к возвращённым позициям (необязательно)"
+									value={reason}
+									required
+									minLength={3}
+									maxLength={4000}
+									disabled={pending}
+									onChange={(event) => setReason(event.target.value)}
+									aria-label="Причина возврата"
+									placeholder="Причина возврата (минимум 3 символа)"
 								/>
 								<Button
 									type="button"
 									className="w-fit"
-									disabled={
-										pending || rejectedCableIds.length === 0 || rejectedCableIds.length === task.items.length
-									}
-									onClick={() => void splitList()}>
-									Разделить список
+									disabled={pending || reason.trim().length < 3}
+									onClick={() => void returnForRevision()}>
+									{split ? "Разделить список" : "Вернуть весь список"}
 								</Button>
 							</section>
 						) : null}
@@ -625,14 +690,14 @@ function TaskDialog({
 								</div>
 							))}
 						</section>
-						{session.role === "super-admin" ? (
+						{task.events.length > 0 ? (
 							<section className="grid gap-2">
-								<h3 className="font-medium">История</h3>
+								<h3 className="font-medium">История проверок и действий</h3>
 								{task.events.map((item) => (
 									<div
 										key={item.id}
 										className="flex items-start justify-between gap-2 text-sm text-muted-foreground">
-										<span className="min-w-0">
+										<span className="min-w-0 whitespace-pre-wrap">
 											{new Date(item.createdAt).toLocaleString("ru-RU")} — {item.message}
 											{item.revertedAt ? " (отменено)" : ""}
 										</span>
@@ -680,11 +745,13 @@ function CableGroups({
 	items,
 	pending,
 	canEdit,
+	commissioning,
 	onChange,
 }: {
 	items: GroupedCable[];
 	pending: boolean;
 	canEdit: boolean;
+	commissioning: boolean;
 	onChange: (id: string, value: boolean) => Promise<void>;
 }) {
 	const floors = new Map<string, { order: number; rooms: Map<string, GroupedCable[]> }>();
@@ -716,7 +783,15 @@ function CableGroups({
 									<ul className="pl-4">
 										{cables.map((item) => (
 											<li key={item.id} className="flex flex-wrap gap-2 border-b py-1 text-sm">
-												{canEdit ? (
+												{commissioning && item.installationStatus ? (
+													<input
+														type="checkbox"
+														checked={item.installationStatus === "commissioned"}
+														disabled={pending}
+														aria-label={`Наладка завершена, ${item.cableLabel}`}
+														onChange={(event) => void onChange(item.cableId, event.target.checked)}
+													/>
+												) : canEdit ? (
 													<input
 														type="checkbox"
 														checked={item.isCompleted}
@@ -729,7 +804,15 @@ function CableGroups({
 												<span>
 													{item.cableJournal} {item.cableNumber}
 												</span>
-												{item.isCompleted ? <span>Выполнено монтажем</span> : null}
+												{item.installationStatus === "commissioned" ? (
+													<span className="text-emerald-700 dark:text-emerald-300">Налажен</span>
+												) : item.installationStatus === "mounted" ? (
+													<span className="text-orange-700 dark:text-orange-300">Смонтирован</span>
+												) : item.isCompleted ? (
+													<span>Выполнено монтажем · не подтверждено</span>
+												) : (
+													<span className="text-muted-foreground">Нет отметки монтажа</span>
+												)}
 											</li>
 										))}
 									</ul>
@@ -787,9 +870,15 @@ export function KanbanHeader({
 }) {
 	const [notifications, setNotifications] = useState<Awaited<ReturnType<typeof getMyNotifications>>>([]);
 	useEffect(() => {
+		let active = true;
 		void getMyNotifications()
-			.then(setNotifications)
+			.then((result) => {
+				if (active) setNotifications(result);
+			})
 			.catch(() => undefined);
+		return () => {
+			active = false;
+		};
 	}, []);
 
 	return (
@@ -893,23 +982,35 @@ export function InstallationKanbanBoard({
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, [updateScrollEdges]);
-	const listsByStatus = useMemo(
-		() =>
-			Object.fromEntries(
-				columns.map((column) => [
-					column.status,
-					lists
-						.filter((list) => list.status === column.status)
-						.sort(
-							(a, b) =>
-								getPriorityRank(a.priority) - getPriorityRank(b.priority) ||
-								a.title.localeCompare(b.title, "ru", { sensitivity: "base" }) ||
-								a.id.localeCompare(b.id)
-						),
-				])
-			) as Record<PriorityListKanbanStatus, PriorityRoomListView[]>,
-		[lists]
-	);
+	const [priority, setPriority] = useState<PriorityRoomListView["priority"] | "all">("all");
+	const [search, setSearch] = useState("");
+	const listsByStatus = useMemo(() => {
+		const query = search.trim().toLocaleLowerCase("ru");
+		const matching = lists
+			.filter(
+				(list) =>
+					(priority === "all" || list.priority === priority) &&
+					(!query ||
+						[list.title, list.taskCode, list.fileName, list.responsibleLogin].some((field) =>
+							field?.toLocaleLowerCase("ru").includes(query)
+						))
+			)
+			.sort(
+				(a, b) =>
+					getPriorityRank(a.priority) - getPriorityRank(b.priority) ||
+					a.title.localeCompare(b.title, "ru", { sensitivity: "base" }) ||
+					a.id.localeCompare(b.id)
+			);
+		const grouped: Record<PriorityListKanbanStatus, PriorityRoomListView[]> = {
+			formed: [],
+			in_progress: [],
+			curator_review: [],
+			adjustment: [],
+			done: [],
+		};
+		for (const list of matching) grouped[list.status].push(list);
+		return grouped;
+	}, [lists, priority, search]);
 
 	useEffect(() => {
 		const taskId = window.location.hash.replace("#kanban-task-", "");
@@ -918,87 +1019,136 @@ export function InstallationKanbanBoard({
 		if (target) setSelectedList(target);
 	}, [lists, setSelectedList]);
 
-	async function transition(
-		list: PriorityRoomListView,
-		action: "move" | "accept" | "complete" | "confirm" | "return",
-		status?: PriorityListKanbanStatus
-	) {
-		if (pendingListId) return;
-		setPendingListId(list.id);
-		try {
-			await transitionKanbanTask({ data: { listId: list.id, action, status } });
-			await router.invalidate();
-			toast.success("Статус задачи обновлён.");
-		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "Не удалось изменить статус задачи.");
-		} finally {
-			setPendingListId(null);
-		}
-	}
+	const transition = useCallback(
+		async (list: PriorityRoomListView, action: TaskAction, status?: PriorityListKanbanStatus) => {
+			if (pendingListId) return;
+			if (action === "return") {
+				setSelectedList(list);
+				return;
+			}
+			setPendingListId(list.id);
+			try {
+				await transitionKanbanTask({ data: { listId: list.id, action, status } });
+				await router.invalidate();
+				toast.success("Статус задачи обновлён.");
+			} catch (error) {
+				toast.error(error instanceof Error ? error.message : "Не удалось изменить статус задачи.");
+			} finally {
+				setPendingListId(null);
+			}
+		},
+		[pendingListId, router, setSelectedList]
+	);
 
 	return (
 		<>
-			<section id="kanban" className="relative h-full min-w-0" aria-labelledby="kanban-heading">
-				<div
-					ref={boardScroll}
-					onScroll={updateScrollEdges}
-					tabIndex={0}
-					className="h-full overflow-x-auto overflow-y-hidden overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-					<div className="grid h-full min-w-[96rem] grid-cols-5 grid-rows-[minmax(0,1fr)] gap-4 px-4 pb-2">
-						{columns.map((column) => (
-							<div
-								key={column.status}
-								className={`flex min-h-0 min-w-0 flex-col rounded-xl border ${column.className}`}>
-								<div className="shrink-0 py-2 pl-3 pr-2">
-									<div className="flex items-start justify-between gap-1 text-sm font-semibold">
-										<span>{column.title}</span>
-										<Badge
-											variant="outline"
-											className="h-6 min-w-6 justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums">
-											{listsByStatus[column.status].length}
-										</Badge>
-									</div>
-									<div className="text-xs text-muted-foreground">{column.description}</div>
-								</div>
-								<div
-									tabIndex={listsByStatus[column.status].length > 0 ? 0 : undefined}
-									role="region"
-									aria-label={column.title}
-									className="scrollbar-soft grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto overscroll-y-contain p-2 pt-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-									{listsByStatus[column.status].map((list) => (
-										<ListCard
-											key={list.id}
-											list={list}
-											session={session}
-											pending={pendingListId === list.id}
-											onTransition={transition}
-											onOpen={setSelectedList}
-										/>
-									))}
-									{listsByStatus[column.status].length === 0 ? (
-										<div className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
-											Пока пусто.
-										</div>
-									) : null}
-								</div>
-							</div>
+			<section
+				id="kanban"
+				className="flex h-full min-h-0 min-w-0 flex-col"
+				aria-label="Канбан списков кабелей">
+				<div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3">
+					<Input
+						type="search"
+						aria-label="Поиск по заданиям"
+						placeholder="Название, номер, файл или ответственный"
+						className="h-9 w-full sm:max-w-sm"
+						value={search}
+						onChange={(event) => setSearch(event.target.value)}
+					/>
+					<select
+						className="h-9 rounded-md border bg-background px-3 text-sm"
+						aria-label="Приоритет задания"
+						value={priority}
+						onChange={(event) => setPriority(event.target.value as typeof priority)}>
+						<option value="all">Все приоритеты</option>
+						{taskPriorities.map((value) => (
+							<option key={value} value={value}>
+								{priorityLabels[value]}
+							</option>
 						))}
-					</div>
+					</select>
+					{search || priority !== "all" ? (
+						<Button
+							type="button"
+							variant="ghost"
+							onClick={() => {
+								setSearch("");
+								setPriority("all");
+							}}>
+							Сбросить фильтры
+						</Button>
+					) : null}
 				</div>
-				{scrollEdges.left && (
+
+				<div className="relative min-h-0 min-w-0 flex-1">
 					<div
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-background/90 to-transparent"
-					/>
-				)}
-				{scrollEdges.right && (
-					<div
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-background/90 to-transparent"
-					/>
-				)}
+						ref={boardScroll}
+						onScroll={updateScrollEdges}
+						tabIndex={0}
+						className="h-full overflow-x-auto overflow-y-hidden overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+						<div className="grid h-full min-w-[96rem] grid-cols-5 grid-rows-[minmax(0,1fr)] gap-4 px-4 pb-2">
+							{columns.map((column) => (
+								<div
+									key={column.status}
+									className={`flex min-h-0 min-w-0 flex-col rounded-xl border ${column.className}`}>
+									<div className="shrink-0 py-2 pl-3 pr-2">
+										<div className="flex items-start justify-between gap-1 text-sm font-semibold">
+											<span>{column.title}</span>
+											<Badge
+												variant="outline"
+												className="h-6 min-w-6 justify-center rounded-full px-1.5 text-xs font-semibold tabular-nums">
+												{listsByStatus[column.status].length}
+											</Badge>
+										</div>
+										<div className="text-xs text-muted-foreground">{column.description}</div>
+									</div>
+									<div
+										tabIndex={listsByStatus[column.status].length > 0 ? 0 : undefined}
+										role="region"
+										aria-label={column.title}
+										className="scrollbar-soft grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto overscroll-y-contain p-2 pt-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+										{listsByStatus[column.status].map((list) => (
+											<ListCard
+												key={list.id}
+												list={list}
+												session={session}
+												pending={pendingListId === list.id}
+												onTransition={transition}
+												onOpen={setSelectedList}
+											/>
+										))}
+										{listsByStatus[column.status].length === 0 ? (
+											<div className="rounded-lg border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
+												Пока пусто.
+											</div>
+										) : null}
+									</div>
+								</div>
+							))}
+						</div>
+					</div>
+					{scrollEdges.left && (
+						<div
+							aria-hidden="true"
+							className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-background/90 to-transparent"
+						/>
+					)}
+					{scrollEdges.right && (
+						<div
+							aria-hidden="true"
+							className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-background/90 to-transparent"
+						/>
+					)}
+				</div>
 			</section>
-			<TaskDialog list={selectedList} session={session} onClose={() => setSelectedList(null)} />
+			{selectedList ? (
+				<TaskDialog
+					key={selectedList.id}
+					list={selectedList}
+					session={session}
+					onClose={() => setSelectedList(null)}
+				/>
+			) : null}
 		</>
 	);
 }

@@ -1,44 +1,56 @@
-import { ChevronLeftIcon, ChevronRightIcon, LoaderCircleIcon, RotateCcwIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronLeftIcon, ChevronRightIcon, LoaderCircleIcon, RotateCcwIcon, StarIcon } from "lucide-react";
+import { memo, type Ref, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-import { type Floor, formatMark, markPosition, sharedLevels } from "./levels";
+import { buildings, type Floor, formatMark, markPosition, sharedLevels } from "./levels";
 import type { createScene } from "./scene";
 import type { CableTrace } from "./trace";
 
 const step = 82;
-const loadingClass =
-	"absolute inset-0 flex flex-col items-center justify-center gap-3 p-8 text-center text-sm";
-const captionClass =
-	"pointer-events-none absolute -translate-x-1/2 text-xs font-semibold group-data-[compact=true]/model:hidden";
+const selectedStyle = "bg-(--signal) text-white shadow-[0_3px_9px_#0f72b72e,inset_0_1px_#ffffff54]";
+const loadingStyle =
+	"section-loading absolute inset-0 flex flex-col items-center justify-center gap-3 p-8 text-center text-sm";
 
 export function ModelView({
 	floors,
-	trace,
+	trace: requestedTrace,
 	active,
+	focused,
 	catalogMode,
 	pinned,
+	hover,
 	select,
+	scrollToFloor,
+	priority,
+	visible,
 	blocked,
 }: {
 	floors: Floor[];
 	trace?: CableTrace;
 	active?: Floor;
+	focused: boolean;
 	catalogMode: boolean;
 	pinned: boolean;
-	select: (floor: Floor, pin: boolean) => void;
+	hover: (floor?: Floor) => void;
+	select: (floor?: Floor) => void;
+	scrollToFloor: (floor: Floor) => void;
+	priority: Map<string, number>;
+	visible: boolean;
 	blocked: boolean;
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	const overlay = useRef<SVGSVGElement>(null);
+	const badges = useRef<HTMLDivElement>(null);
+	const trace = requestedTrace?.cable.installationStatus ? requestedTrace : undefined;
 	const scroller = useRef<HTMLDivElement>(null);
 	const scene = useRef<ReturnType<typeof createScene> | null>(null);
 	const [angle, setAngle] = useState(0);
 	const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
 	const [retry, setRetry] = useState(0);
-	const catalog = sharedLevels(floors, active?.building);
+	const building = active?.building;
+	const catalog = useMemo(() => sharedLevels(floors, building), [floors, building]);
 	const index = active ? catalog.indexOf(active) : -1;
 	const lastScrolled = useRef<string | null>(null);
 	useEffect(() => {
@@ -49,10 +61,13 @@ export function ModelView({
 		}
 		function lost(event: Event) {
 			event.preventDefault();
+			scene.current?.setVisible(false);
 			fail();
 		}
 		function restore() {
-			setRetry((n) => n + 1);
+			// Three restores GPU state on the original context.
+			if (scene.current) setStatus("ready");
+			else setRetry((n) => n + 1);
 		}
 		target.addEventListener("webglcontextlost", lost);
 		target.addEventListener("webglcontextrestored", restore);
@@ -64,7 +79,7 @@ export function ModelView({
 				void import("./scene")
 					.then(({ createScene }) => {
 						if (!alive) return;
-						scene.current = createScene(target, overlay.current!);
+						scene.current = createScene(target, overlay.current!, badges.current!);
 						setStatus("ready");
 					})
 					.catch(fail);
@@ -82,8 +97,30 @@ export function ModelView({
 		};
 	}, [retry]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
+		scene.current?.setVisible(visible && status === "ready");
+	}, [visible, status]);
+	useLayoutEffect(() => {
 		scene.current?.setTrace(trace);
+	}, [status, trace]);
+	useLayoutEffect(() => {
+		scene.current?.projectPriorities();
+	}, [status, priority, visible]);
+	useEffect(() => {
+		if (!trace || status !== "ready" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		const drawing = overlay.current
+			?.querySelector("[pathLength]")
+			?.animate?.([{ strokeDashoffset: "1" }, { strokeDashoffset: "0" }], {
+				duration: 520,
+				easing: "ease-out",
+			});
+		return () => drawing?.cancel();
+	}, [status, trace?.cable.id]);
+	useLayoutEffect(() => {
+		if (!visible) {
+			lastScrolled.current = null;
+			return;
+		}
 		const scroll = scroller.current;
 		if (scroll && active && lastScrolled.current !== active.id) {
 			scroll.scrollTop = index * step;
@@ -97,82 +134,113 @@ export function ModelView({
 				active,
 				catalogMode,
 				angle,
-				active.mark + (neighbor.mark - active.mark) * Math.abs(offset)
+				active.mark + (neighbor.mark - active.mark) * Math.abs(offset),
+				focused
 			);
-		} else scene.current?.update(active, catalogMode, angle);
-	}, [active, index, angle, catalogMode, status, blocked, floors, trace]);
+		} else scene.current?.update(active, catalogMode, angle, undefined, focused);
+	}, [active, focused, index, angle, catalogMode, status, blocked, catalog, visible]);
 
-	function pick(event: React.MouseEvent<HTMLElement>, click: boolean) {
-		if (blocked || (!click && (catalogMode || pinned))) return;
-		const rect = event.currentTarget.getBoundingClientRect();
-		const name = scene.current?.pick(event.clientX - rect.left, event.clientY - rect.top);
-		const hit = floors.find((f) => f.id === name);
-		event.currentTarget.style.cursor = hit ? "pointer" : "default";
-		if (hit) select(hit, click && (!pinned || hit !== active));
+	const pending = useRef(0);
+	const hovered = useRef<string | undefined>(undefined);
+	const pointer = useRef({ x: 0, y: 0 });
+	function clearHover() {
+		cancelAnimationFrame(pending.current);
+		pending.current = 0;
+		if (hovered.current) {
+			hovered.current = undefined;
+			hover();
+		}
+	}
+	useLayoutEffect(() => {
+		if (!focused) hovered.current = undefined;
+		if (blocked || !visible || pinned || catalogMode || status !== "ready") clearHover();
+		window.addEventListener("blur", clearHover);
+		return () => {
+			window.removeEventListener("blur", clearHover);
+			cancelAnimationFrame(pending.current);
+			pending.current = 0;
+		};
+	}, [blocked, visible, pinned, catalogMode, status, floors, focused]);
+	function highlight(floor?: Floor) {
+		if (pinned || blocked || catalogMode || hovered.current === floor?.id) return;
+		hovered.current = floor?.id;
+		hover(floor);
+	}
+	function pick(target: HTMLElement, x: number, y: number) {
+		const rect = target.getBoundingClientRect();
+		const name = scene.current?.pick(x - rect.left, y - rect.top);
+		return floors.find((f) => f.id === name);
+	}
+	function move(event: React.PointerEvent<HTMLElement>) {
+		if (blocked || status !== "ready" || event.pointerType !== "mouse") return;
+		const target = event.currentTarget;
+		pointer.current.x = event.clientX;
+		pointer.current.y = event.clientY;
+		if (pending.current) return;
+		pending.current = requestAnimationFrame(() => {
+			pending.current = 0;
+			const { x, y } = pointer.current;
+			// The badges never intercept a click or scroll. Offer their tooltip on the surface beneath them.
+			let title = "";
+			for (const badge of badges.current?.querySelectorAll<HTMLElement>("[data-priority-floor]") ?? []) {
+				const box = badge.getBoundingClientRect();
+				if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+					title = badge.title;
+					break;
+				}
+			}
+			if (title !== target.title) target.title = title;
+			if (pinned || catalogMode) return;
+			const hit = pick(target, x, y);
+			target.style.cursor = hit ? "pointer" : "default";
+			highlight(hit);
+		});
+	}
+	function click(event: React.MouseEvent<HTMLElement>) {
+		if (blocked || status !== "ready") return;
+		select(pick(event.currentTarget, event.clientX, event.clientY));
 	}
 	function scrollFloors() {
 		const scroll = scroller.current;
-		if (!scroll || !active || blocked) return;
+		if (!scroll || !active || blocked || !visible) return;
 		const position = Math.max(0, Math.min(catalog.length - 1, scroll.scrollTop / step));
 		const floor = catalog[Math.round(position)]!;
 		const previous = catalog[Math.floor(position)]!;
 		const next = catalog[Math.ceil(position)]!;
 		const y = previous.mark + (next.mark - previous.mark) * (position % 1);
 		lastScrolled.current = floor.id;
-		if (floor !== active) select(floor, false);
-		scene.current?.update(floor, true, angle, y);
+		if (floor !== active) scrollToFloor(floor);
+		scene.current?.update(floor, true, angle, y, floor !== active || focused);
 	}
 
 	return (
-		<div className="@container/scene relative min-h-0 flex-1 [container-type:size]">
-			{active && status === "ready" && (
+		<div className="section-scene relative min-h-0 flex-1 [container-type:size]">
+			{focused && active && status === "ready" && (
 				<div
-					className="pointer-events-none absolute inset-x-[8%] border-t border-dashed border-current/45"
+					className="section-datum pointer-events-none absolute inset-x-[8%] border-t border-dashed border-[color-mix(in_srgb,var(--ink)_47%,transparent)]"
 					aria-hidden="true"
 					style={{ top: catalogMode ? "50%" : markPosition(active.mark) }}
 				/>
 			)}
 			<canvas
 				ref={canvas}
-				className="absolute inset-0 block size-full drop-shadow-[0_11px_9px_#1f466038]"
+				className="block size-full drop-shadow-[0_11px_9px_#1f466038]"
 				aria-hidden="true"
-				onPointerMove={(event) => {
-					if (event.pointerType === "mouse") pick(event, false);
-				}}
-				onClick={(event) => pick(event, true)}
+				onPointerMove={move}
+				onPointerLeave={clearHover}
+				onPointerCancel={clearHover}
+				onClick={click}
 			/>
-			<svg
-				ref={overlay}
-				className="pointer-events-none absolute inset-0 size-full [&_path]:fill-none [&_path]:[stroke-linecap:round] [&_path]:[stroke-linejoin:round] [&_circle]:stroke-white [&_circle]:stroke-2 [&_circle]:drop-shadow-sm"
-				aria-hidden="true"
-				style={{ visibility: status === "ready" && trace ? "visible" : "hidden" }}>
-				{trace && (
-					<g key={trace.cable.id}>
-						<path data-gap="" className="stroke-[#431a0a] stroke-[6px] [stroke-dasharray:6_5]" />
-						<path data-gap="" className="stroke-[#ff922b] stroke-[3.5px] [stroke-dasharray:6_5]" />
-						<path className="stroke-[#431a0a] stroke-[6px]" />
-						<path className="stroke-[#ff922b] stroke-[3.5px]" />
-						{trace.stops.map(
-							(stop, i) =>
-								stop.floor && (
-									<circle
-										key={i}
-										r={i === 0 || i === trace.stops.length - 1 ? 5 : 3.5}
-										className={i === 0 ? "fill-[#251810]" : "fill-[#eb5800]"}
-									/>
-								)
-						)}
-					</g>
-				)}
-			</svg>
+			<CablePath ref={overlay} trace={trace} ready={status === "ready"} />
+			<FloorPriorityMarkers ref={badges} floors={floors} priority={priority} ready={status === "ready"} />
 			{status === "loading" && (
-				<span className={loadingClass} role="status">
-					<LoaderCircleIcon className="size-5 animate-spin" />
+				<span className={loadingStyle} role="status">
+					<LoaderCircleIcon className="size-5 motion-safe:animate-spin" />
 					Загрузка модели…
 				</span>
 			)}
 			{status === "failed" && (
-				<div className={loadingClass} role="status">
+				<div className={loadingStyle} role="status">
 					3D недоступно. Выберите отметку в списке или откройте схему.
 					<Button variant="outline" onClick={() => setRetry((n) => n + 1)}>
 						Повторить
@@ -184,53 +252,70 @@ export function ModelView({
 					{catalogMode && active ? (
 						<div
 							ref={scroller}
-							onClick={(event) => pick(event, true)}
-							className="no-scrollbar absolute inset-0 snap-y snap-mandatory overflow-y-auto [touch-action:pan-y_pinch-zoom]"
+							onClick={click}
+							onPointerMove={move}
+							onPointerLeave={clearHover}
+							onPointerCancel={clearHover}
+							className="section-scroll no-scrollbar absolute inset-0 snap-y snap-mandatory overflow-y-auto overscroll-contain [touch-action:pan-y_pinch-zoom]"
 							aria-label="Прокрутка этажей"
 							role="region"
 							tabIndex={0}
 							onScroll={scrollFloors}>
 							<div style={{ height: "calc(50% - " + step / 2 + "px)" }} />
 							{catalog.map((item) => (
-								<div key={item.id} style={{ height: step, scrollSnapAlign: "center" }} />
+								<div key={item.id} className="snap-center" style={{ height: step }} />
 							))}
 							<div style={{ height: "calc(50% - " + step / 2 + "px)" }} />
 						</div>
 					) : (
 						<>
-							<span className={cn(captionClass, "-bottom-1 left-[33.65%]")}>Энергоблок</span>
-							<span className={cn(captionClass, "bottom-[21%] left-[76.53%]")}>Гермообъём</span>
+							<span className="section-caption unit pointer-events-none absolute -bottom-1 left-[33.65%] -translate-x-1/2 text-xs font-[550] [[data-compact=true]_&]:hidden">
+								Энергоблок
+							</span>
+							<span className="section-caption containment pointer-events-none absolute bottom-[21%] left-[76.53%] -translate-x-1/2 text-xs font-[550] [[data-compact=true]_&]:hidden">
+								Гермообъём
+							</span>
 							{floors.map((floor) => (
 								<button
 									type="button"
 									className={cn(
-										"absolute hidden -translate-y-1/2 cursor-pointer rounded-[10px] px-1.5 py-[3px] text-[clamp(10px,1.44cqw,13px)] leading-[1.15] font-semibold hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 aria-pressed:bg-(--signal) aria-pressed:text-white motion-safe:transition-colors @min-[560px]/scene:block after:absolute after:top-1/2 after:w-[2cqw] after:border-t after:border-current/25",
+										"section-mark absolute -translate-y-1/2 cursor-pointer rounded-[10px] px-1.5 py-[3px] text-[clamp(10px,1.44cqw,13px)] leading-[1.15] font-[570] focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition-[background-color,color,box-shadow] [[data-compact=true]_&]:text-[9px] @max-[560px]:hidden",
+										"after:absolute after:top-1/2 after:w-[2cqw] after:border-t after:border-(--ink) after:opacity-27",
 										floor.building === "unit"
-											? "left-[1.5%] after:left-full"
-											: "right-[1.5%] after:right-full",
-										floor.mark === 24.6 ? "-mt-2" : floor.mark === 24 && "mt-2"
+											? "unit left-[1.5%] after:left-full"
+											: "containment right-[1.5%] after:right-full",
+										floor.mark === 24.6 && "-mt-2",
+										floor.mark === 24 && "mt-2",
+										focused && active === floor ? selectedStyle : "hover:bg-card"
 									)}
-									aria-pressed={floor === active}
+									aria-pressed={focused && floor === active}
 									key={floor.id}
+									data-mark={floor.mark}
 									aria-label={
 										(floor.building === "unit" ? "Энергоблок " : "Гермообъём ") + formatMark(floor.mark)
 									}
 									style={{ top: markPosition(floor.mark) }}
 									onPointerEnter={(event) => {
-										if (event.pointerType === "mouse" && !pinned && !blocked) select(floor, false);
+										if (event.pointerType === "mouse") highlight(floor);
 									}}
-									onClick={() => select(floor, !pinned || active !== floor)}>
+									onPointerLeave={clearHover}
+									onPointerCancel={clearHover}
+									onClick={() => !blocked && select(floor)}>
 									{formatMark(floor.mark)}
 								</button>
 							))}
 						</>
 					)}
-					{catalogMode && active && (
-						<span className="pointer-events-none absolute top-[calc(50%-23px)] left-2.5 -translate-y-1/2 rounded-[10px] bg-(--signal) px-2 py-1.5 text-xs font-semibold text-white">
+					{catalogMode && focused && active && (
+						<span
+							className={cn(
+								"section-focus pointer-events-none absolute top-[calc(50%-23px)] left-2.5 -translate-y-1/2 rounded-[10px] px-[9px] py-1.5 text-xs leading-[1.15] font-[570]",
+								selectedStyle
+							)}>
 							{formatMark(active.mark)} м
 						</span>
 					)}
-					<div className="absolute right-2 bottom-0 flex items-center rounded-full border border-white/40 bg-card/85 p-0.5 text-foreground shadow-sm backdrop-blur-xl *:rounded-full sm:right-3.5">
+					<div className="section-orbit text-foreground absolute right-3.5 bottom-0 flex items-center rounded-3xl border border-[#ffffff63] bg-(--glass) bg-[linear-gradient(155deg,#ffffff45,transparent_65%)] p-0.5 shadow-[0_4px_14px_#15375512,inset_0_1px_#ffffff42] backdrop-blur-[20px] backdrop-saturate-155 [[data-compact=true]_&]:right-2 [[data-compact=true]_&]:bottom-[3px] [&_button]:rounded-full">
 						<Button
 							size="icon"
 							variant="ghost"
@@ -256,3 +341,102 @@ export function ModelView({
 		</div>
 	);
 }
+
+const CablePath = memo(function CablePath({
+	ref: overlay,
+	trace,
+	ready,
+}: {
+	ref: Ref<SVGSVGElement>;
+	trace?: CableTrace;
+	ready: boolean;
+}) {
+	const green = trace?.cable.installationStatus === "commissioned";
+	return (
+		<svg
+			ref={overlay}
+			className={cn(
+				"section-trace pointer-events-none absolute inset-0 size-full fill-none [stroke-linecap:round] [stroke-linejoin:round]",
+				(!ready || !trace) && "invisible"
+			)}
+			aria-hidden="true"
+			data-installation-status={trace?.cable.installationStatus}>
+			{trace && (
+				<g key={trace.cable.id}>
+					{[true, false].map((gap) => (
+						<g key={String(gap)} className={cn(gap && "[stroke-dasharray:6_5]")}>
+							<path
+								className={cn(
+									"trace-edge stroke-[6]",
+									gap && "gap",
+									green ? "stroke-[#063b20]" : "stroke-[#431a0a]"
+								)}
+							/>
+							<path
+								pathLength={gap ? undefined : 1}
+								className={cn(
+									"trace-line stroke-[3.5]",
+									gap ? "gap" : "[stroke-dasharray:1]",
+									green ? "stroke-emerald-500" : "stroke-[#ff922b]"
+								)}
+							/>
+						</g>
+					))}
+					{trace.stops.map(
+						(stop, i) =>
+							stop.floor && (
+								<circle
+									key={i}
+									r={i === 0 || i === trace.stops.length - 1 ? 5 : 3.5}
+									className={cn(
+										"stroke-2 stroke-white drop-shadow-[0_1px_3px_#371204b0]",
+										i === 0 ? "origin fill-[#251810]" : green ? "fill-emerald-600" : "fill-[#eb5800]"
+									)}
+								/>
+							)
+					)}
+				</g>
+			)}
+		</svg>
+	);
+});
+
+const FloorPriorityMarkers = memo(function FloorPriorityMarkers({
+	ref: badges,
+	floors,
+	priority,
+	ready,
+}: {
+	ref: Ref<HTMLDivElement>;
+	floors: Floor[];
+	priority: Map<string, number>;
+	ready: boolean;
+}) {
+	return (
+		<div ref={badges} className="pointer-events-none absolute inset-0 overflow-hidden">
+			{ready &&
+				floors.map((floor) => {
+					const count = priority.get(floor.id);
+					if (!count) return null;
+					const title =
+						buildings[floor.building] +
+						" " +
+						formatMark(floor.mark) +
+						" м. Незавершённых первоочередных кабелей — " +
+						count;
+					return (
+						<span
+							key={floor.id}
+							data-priority-floor={floor.id}
+							title={title}
+							aria-label={title}
+							role="img"
+							className="absolute flex h-4 min-w-7 items-center justify-center gap-0.5 rounded-full border border-violet-500/60 bg-card px-1 text-[10px] font-semibold text-violet-700 shadow-sm dark:text-violet-300">
+							<StarIcon className="size-2.5 fill-current" aria-hidden="true" />
+							{count}
+						</span>
+					);
+				})}
+		</div>
+	);
+});

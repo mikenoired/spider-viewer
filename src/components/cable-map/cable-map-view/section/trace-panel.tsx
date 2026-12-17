@@ -2,16 +2,20 @@ import { RouteIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import { buildings, type Floor, formatMark } from "./levels";
+import { statusLabels } from "./progress";
 import type { CableTrace, TraceIndex } from "./trace";
 
 export function TracePanel({
 	index,
 	trace,
 	onSelect,
+	priorityOnly,
 	visit,
 }: {
+	priorityOnly: boolean;
 	index: TraceIndex;
 	trace?: CableTrace;
 	onSelect: (id: string) => void;
@@ -19,15 +23,27 @@ export function TracePanel({
 }) {
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
-	if (!index.entries.size) return null;
+
 	if (trace) {
 		const { stops, cable } = trace;
 		const unknown = stops.some((stop) => !stop.floor);
 		return (
-			<div className="max-h-[min(230px,30svh)] shrink-0 overflow-auto border-b bg-card px-4 py-3 text-sm">
+			<div className="trace-panel max-h-[28svh] flex-none overflow-auto px-4 py-2 text-sm">
 				<div className="flex items-center gap-2">
-					<RouteIcon className="size-4 shrink-0 text-orange-600" />
+					<RouteIcon
+						className={cn(
+							"size-4 shrink-0",
+							cable.installationStatus === "commissioned"
+								? "text-emerald-500"
+								: cable.installationStatus
+									? "text-orange-500"
+									: "text-muted-foreground"
+						)}
+					/>
 					<strong className="flex-1 wrap-anywhere">
+						<span className="block text-xs text-muted-foreground">
+							{cable.installationStatus ? statusLabels[cable.installationStatus] : "Монтаж не подтверждён"}
+						</span>
 						{cable.cableLabel} {cable.cableNumber !== cable.cableLabel && cable.cableNumber}
 					</strong>
 					<Button
@@ -38,13 +54,12 @@ export function TracePanel({
 						<XIcon />
 					</Button>
 				</div>
-				<div className="mt-1 mb-1.5 wrap-anywhere text-[13px]">
+				<div className="trace-stops my-1 text-[13px] wrap-anywhere [&_button]:max-w-full [&_button]:cursor-pointer [&_button]:py-1 [&_button]:font-medium [&_button]:text-(--ink) [&_button:disabled]:text-muted-foreground [&_button:enabled:hover]:underline">
 					{stops.map(({ name, floor, zone }, i) => (
 						<span key={i}>
 							{i > 0 && " → "}
 							<button
 								type="button"
-								className="max-w-full cursor-pointer py-1 font-semibold text-(--ink) enabled:hover:underline disabled:cursor-default disabled:text-muted-foreground"
 								disabled={!floor}
 								onClick={() => floor && visit(floor)}
 								title={
@@ -75,31 +90,35 @@ export function TracePanel({
 	const needle = query.trim().toUpperCase();
 	if (open)
 		for (const { cable, search } of index.entries.values()) {
-			if (search.includes(needle)) matches.push(cable);
+			if ((!priorityOnly || cable.priority) && search.includes(needle)) matches.push(cable);
 			if (matches.length === 20) break;
 		}
 	return (
 		<div
-			className="relative z-2 shrink-0"
+			className="trace-panel relative z-20 flex-none px-3 pt-2 text-sm"
 			onBlur={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
 			}}
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && open) {
+					event.preventDefault();
 					event.stopPropagation();
 					setOpen(false);
 				}
-				if (event.key === "Enter" && event.target instanceof HTMLInputElement && matches.length === 1) {
+				if (
+					event.key === "Enter" &&
+					event.target instanceof HTMLInputElement &&
+					matches.length === 1 &&
+					matches[0]
+				) {
 					onSelect(matches[0]!.id);
 					setOpen(false);
-					setQuery("");
 				}
 			}}>
-			<label className="flex items-center gap-2  bg-muted px-3 py-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
+			<label className="trace-input flex items-center gap-2 rounded-xl bg-muted/75 px-3 py-2 focus-within:ring-2 focus-within:ring-ring [&_input]:min-w-0 [&_input]:w-full [&_input]:text-base [&_input]:outline-none sm:[&_input]:text-sm">
 				<SearchIcon className="size-4 shrink-0" />
 				<input
 					type="search"
-					className="w-full min-w-0 text-base outline-none md:text-sm"
 					aria-label="Найти кабель"
 					placeholder="Кабель, номер или помещение"
 					value={query}
@@ -112,19 +131,31 @@ export function TracePanel({
 				/>
 			</label>
 			{open && (
-				<div className="scrollbar-soft absolute inset-x-0 top-full max-h-[min(310px,38svh)] overflow-auto overscroll-contain rounded-lg border bg-popover text-sm shadow-lg">
+				<div className="trace-results scrollbar-soft absolute inset-x-2 top-full z-30 mt-1 max-h-[min(310px,38svh)] overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg [&_button]:w-full [&_button]:cursor-pointer [&_button]:px-3 [&_button]:py-2 [&_button]:text-left [&_button]:wrap-anywhere [&_button:disabled]:cursor-default [&_button:disabled]:opacity-70 [&_button:hover]:bg-muted">
 					{matches.map((cable) => (
 						<button
 							type="button"
 							key={cable.id}
-							className="w-full cursor-pointer wrap-anywhere px-3.5 py-2.5 text-left hover:bg-muted focus-visible:bg-muted"
 							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => {
 								setOpen(false);
-								setQuery("");
 								onSelect(cable.id);
 							}}>
-							<strong>{cable.cableLabel}</strong>{" "}
+							<span
+								className={cn(
+									"float-right ml-1 text-xs",
+									cable.installationStatus === "commissioned"
+										? "text-emerald-700 dark:text-emerald-300"
+										: cable.installationStatus
+											? "text-orange-700 dark:text-orange-300"
+											: "text-muted-foreground"
+								)}>
+								{cable.installationStatus ? statusLabels[cable.installationStatus] : "Нет приёмки"}
+							</span>
+							<strong>
+								{cable.priority ? "★ " : ""}
+								{cable.cableLabel}
+							</strong>{" "}
 							{cable.cableNumber !== cable.cableLabel && cable.cableNumber}
 							<span className="block text-xs text-muted-foreground">
 								{cable.fromRoom} → {cable.toRoom || "Не указано"} · {cable.cableJournal}

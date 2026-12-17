@@ -1,5 +1,5 @@
 import { DownloadIcon, LoaderCircleIcon } from "lucide-react";
-import { type CSSProperties, memo } from "react";
+import { type CSSProperties, memo, useContext } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { boardColumns } from "./config";
 import { PathArea } from "./path-layer";
 import { LeftRoomArea, RightRoomArea, TotalThreadsBadge } from "./room-blocks";
+import { MapSelection } from "./section/map-selection";
 import type { LevelBand } from "./types";
 
 function getDisplayedLevelLabel(level: string) {
@@ -47,13 +48,16 @@ export const LevelBandView = memo(function LevelBandView({
 	highlightedRoomId?: string | null;
 	onHoverRoom?: (roomId: string | null) => void;
 }) {
+	const selection = useContext(MapSelection);
 	const isFirst = bandIndex === 0;
 	const displayedLevelLabel = getDisplayedLevelLabel(band.level);
 
 	return (
 		<div
+			data-level={band.level}
 			className={cn(
 				"relative grid",
+				selection?.activeLevels.has(band.level) && "bg-sky-500/10",
 				isLast && "border-b-2",
 				!isFirst && "border-t-2 border-dashed border-zinc-400/90 dark:border-zinc-700"
 			)}

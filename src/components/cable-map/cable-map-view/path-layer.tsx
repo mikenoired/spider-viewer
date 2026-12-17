@@ -1,9 +1,10 @@
-import { memo } from "react";
+import { memo, useContext } from "react";
 
 import type { GraphBucketView, GraphGroupView } from "@/lib/cable-map/shared";
 import { cn } from "@/lib/utils";
 
 import { cleanPathColumnStart, dirtyPathColumnStart, pathColumnWidth, shaftPalette } from "./config";
+import { MapSelection } from "./section/map-selection";
 import type { BoardMetrics, GraphSide } from "./types";
 import { getBucketY, getShaftX } from "./utils";
 
@@ -91,6 +92,12 @@ export const PathArea = memo(function PathArea({
 	group: GraphGroupView | null;
 	height: number;
 }) {
+	const selection = useContext(MapSelection);
+	const selected = selection?.trace?.cable;
+	const local =
+		selected && group?.primaryRooms.some((r) => r.cables.some((c) => c.id === selected.id))
+			? selected
+			: undefined;
 	const visibleBuckets = group ? group.buckets.filter((bucket) => bucket.threadCount > 0) : [];
 	const bucketY = getBucketY(visibleBuckets.length, height);
 
@@ -100,15 +107,31 @@ export const PathArea = memo(function PathArea({
 			className="h-full w-full text-zinc-700 dark:text-zinc-300"
 			role="presentation">
 			{visibleBuckets.map((bucket, index) => (
-				<PathBucketRow key={bucket.shaft} side={side} bucket={bucket} y={bucketY[index] ?? 70} />
+				<PathBucketRow
+					status={local?.shaft === bucket.shaft ? local.installationStatus : undefined}
+					key={bucket.shaft}
+					side={side}
+					bucket={bucket}
+					y={bucketY[index] ?? 70}
+				/>
 			))}
 		</svg>
 	);
 });
 
-function PathBucketRow({ side, bucket, y }: { side: GraphSide; bucket: GraphBucketView; y: number }) {
+function PathBucketRow({
+	side,
+	bucket,
+	y,
+	status,
+}: {
+	status?: "mounted" | "commissioned";
+	side: GraphSide;
+	bucket: GraphBucketView;
+	y: number;
+}) {
 	const shaftX = getShaftX(side);
-	const color = shaftPalette[bucket.shaft].line;
+	const color = status === "commissioned" ? "#10b981" : status ? "#f97316" : shaftPalette[bucket.shaft].line;
 	const layout = getBucketLayout(side, bucket, shaftX);
 	const countLabel = `${bucket.threadCount} н`;
 	const countWidth = Math.max(34, countLabel.length * 7 + 12);
@@ -131,15 +154,28 @@ function PathBucketRow({ side, bucket, y }: { side: GraphSide; bucket: GraphBuck
 				x2={layout.lineEnd}
 				y2={y}
 				stroke={color}
-				className={cn(bucket.shaft === 0 ? "dark:stroke-white" : "")}
-				strokeWidth="2.4"
+				className={cn(!status && bucket.shaft === 0 ? "dark:stroke-white" : "")}
+				data-installation-status={status}
+				strokeWidth={status ? 4 : 2.4}
 				strokeLinecap="round"
 			/>
 			{layout.arrowHead === "left" ? (
-				<ArrowHead direction="left" x={layout.lineStart} y={y} color={color} shaft={bucket.shaft} />
+				<ArrowHead
+					direction="left"
+					x={layout.lineStart}
+					y={y}
+					color={color}
+					shaft={status ? 1 : bucket.shaft}
+				/>
 			) : null}
 			{layout.arrowHead === "right" ? (
-				<ArrowHead direction="right" x={layout.lineEnd} y={y} color={color} shaft={bucket.shaft} />
+				<ArrowHead
+					direction="right"
+					x={layout.lineEnd}
+					y={y}
+					color={color}
+					shaft={status ? 1 : bucket.shaft}
+				/>
 			) : null}
 			<rect
 				x={layout.countX - countWidth / 2}
@@ -148,7 +184,7 @@ function PathBucketRow({ side, bucket, y }: { side: GraphSide; bucket: GraphBuck
 				height={18}
 				rx={5}
 				fill={color}
-				className={cn(bucket.shaft === 0 ? "dark:fill-white" : "")}
+				className={cn(!status && bucket.shaft === 0 ? "dark:fill-white" : "")}
 			/>
 			<text
 				x={layout.countX}
@@ -156,7 +192,7 @@ function PathBucketRow({ side, bucket, y }: { side: GraphSide; bucket: GraphBuck
 				fontSize="12"
 				fontWeight="700"
 				fill="white"
-				className={cn("select-none", bucket.shaft === 0 ? "dark:fill-black" : "")}
+				className={cn("select-none", !status && bucket.shaft === 0 ? "dark:fill-black" : "")}
 				textAnchor="middle">
 				{countLabel}
 			</text>
