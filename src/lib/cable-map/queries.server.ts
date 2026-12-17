@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
 import {
@@ -775,6 +775,66 @@ function buildPriorityKanbanRooms(
 	}
 
 	return rooms.sort((left, right) => compareRoomNames(left.roomName, right.roomName));
+}
+
+export async function getDemolitionKanbanData() {
+	const db = getDb();
+	const [snapshot, lists] = await Promise.all([
+		getActiveSnapshot(db, "demolition"),
+		getPriorityRoomLists(db),
+	]);
+	const [priorityLists, zoneConnections] = await Promise.all([
+		buildPriorityListSummary(db, lists),
+		snapshot?.summary.showZones
+			? db
+					.select({
+						fromZone: importedCableRows.fromZone,
+						toZone: importedCableRows.toZone,
+						cableCount: count(),
+					})
+					.from(importedCableRows)
+					.where(eq(importedCableRows.snapshotId, snapshot.id))
+					.groupBy(importedCableRows.fromZone, importedCableRows.toZone)
+			: undefined,
+	]);
+
+	return {
+		priorityLists,
+		zoneConnections: zoneConnections?.sort(
+			(left, right) =>
+				compareRoomNames(left.fromZone, right.fromZone) || compareRoomNames(left.toZone, right.toZone)
+		),
+	};
+}
+
+export async function getDemolitionImportSummary() {
+	const db = getDb();
+	const snapshot = await getActiveSnapshot(db, "demolition");
+	if (!snapshot) return null;
+
+	const [counts] = await db
+		.select({
+			levelCount: countDistinct(graphGroups.level),
+			groupCount: countDistinct(graphGroups.id),
+			roomCount: count(graphGroupRooms.id),
+		})
+		.from(graphGroups)
+		.leftJoin(
+			graphGroupRooms,
+			and(
+				eq(graphGroupRooms.groupId, graphGroups.id),
+				ne(graphGroupRooms.roomName, ""),
+				snapshot.summary.showDestinationRooms ? undefined : eq(graphGroupRooms.roomRole, "primary")
+			)
+		)
+		.where(eq(graphGroups.snapshotId, snapshot.id));
+
+	return {
+		fileName: snapshot.fileName,
+		fileType: snapshot.fileType,
+		rowCount: snapshot.rowCount,
+		...counts!,
+	};
 }
 
 export async function getActiveDashboardData(

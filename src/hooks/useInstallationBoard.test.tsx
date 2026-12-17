@@ -1,9 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from "bun:test";
 
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 
-import { getInstallationOutboxChanges, queueInstallationOutboxChange } from "@/lib/installation/offline";
+import {
+	getCachedInstallationBoard,
+	getInstallationOutboxChanges,
+	queueInstallationOutboxChange,
+} from "@/lib/installation/offline";
 import type { InstallationBoardData } from "@/lib/installation/shared";
 
 const save = mock(async (_input: unknown) => ({}));
@@ -21,6 +25,7 @@ const item = {
 	updatedAt: "",
 };
 const board: InstallationBoardData = {
+	revision: "initial",
 	snapshot: {
 		id: "active",
 		fileName: "test",
@@ -52,10 +57,12 @@ const board: InstallationBoardData = {
 	processingGroups: [],
 };
 const read = mock(async () => board);
+const readUpdate = mock(async (_input: { data: string }): Promise<InstallationBoardData | null> => null);
 mock.module("@/lib/installation/functions", () => ({
 	saveInstallationKks: save,
 	submitInstallationOfflineChanges: submit,
 	getInstallationBoardData: read,
+	getInstallationBoardUpdate: readUpdate,
 	applyInstallationPendingGroup: mock(async () => ({})),
 }));
 const { useInstallationBoard } = await import("./useInstallationBoard");
@@ -66,9 +73,11 @@ beforeEach(() => {
 	save.mockReset();
 	submit.mockReset();
 	read.mockReset();
+	readUpdate.mockReset();
 	save.mockResolvedValue({});
 	submit.mockResolvedValue({});
 	read.mockResolvedValue(board);
+	readUpdate.mockResolvedValue(null);
 });
 afterEach(cleanup);
 
@@ -121,5 +130,104 @@ describe("installation board recovery", () => {
 			await result.current.toggleKks("group", item, true);
 			expect(await getInstallationOutboxChanges("alice")).toHaveLength(0);
 		});
+	});
+});
+
+describe("installation board polling", () => {
+	it("does not load or cache a board when its revision is unchanged", async () => {
+		const interval = spyOn(window, "setInterval");
+		const put = spyOn(IDBObjectStore.prototype, "put");
+		try {
+			renderHook(() => useInstallationBoard(board, false, "alice"));
+			await waitFor(async () => expect(await getCachedInstallationBoard("alice")).toEqual(board));
+			const tick = interval.mock.calls.find(([, delay]) => delay === 15_000)?.[0];
+			if (typeof tick !== "function") throw new Error("Missing installation poll timer.");
+
+			put.mockClear();
+			await act(async () => tick());
+			expect(readUpdate).toHaveBeenCalledWith({ data: board.revision });
+			expect(read).not.toHaveBeenCalled();
+			expect(put).not.toHaveBeenCalled();
+		} finally {
+			interval.mockRestore();
+			put.mockRestore();
+		}
+	});
+
+	it("runs one refresh for a slow polling cycle that flushes the outbox", async () => {
+		const interval = spyOn(window, "setInterval");
+		const pending = Promise.withResolvers<InstallationBoardData>();
+		readUpdate.mockReturnValueOnce(pending.promise);
+		try {
+			const { result } = renderHook(() => useInstallationBoard(board, true, "alice"));
+			// Wait for the mount-time sync before simulating a change queued by another tab.
+			await act(async () => result.current.refresh());
+			read.mockClear();
+			await act(async () => {
+				await queueInstallationOutboxChange(
+					{
+						clientMutationId: "queued",
+						snapshotId: "active",
+						groupId: "group",
+						kksItemId: item.id,
+						baseDone: false,
+						desiredDone: true,
+					},
+					"alice"
+				);
+			});
+			const tick = interval.mock.calls.find(([, delay]) => delay === 15_000)?.[0];
+			if (typeof tick !== "function") throw new Error("Missing installation poll timer.");
+
+			await act(async () => {
+				tick();
+				await waitFor(() => expect(readUpdate).toHaveBeenCalledTimes(1));
+				tick();
+			});
+			expect(submit).toHaveBeenCalledTimes(1);
+			expect(readUpdate).toHaveBeenCalledTimes(1);
+			expect(read).not.toHaveBeenCalled();
+
+			const updated: InstallationBoardData = {
+				...board,
+				revision: "after-flush",
+				processingGroups: [
+					{
+						id: "group",
+						name: "group",
+						doneCount: 1,
+						totalCount: 1,
+						progressPercent: 100,
+						hasConflicts: false,
+						changes: [
+							{
+								id: "pending",
+								kksItemId: item.id,
+								kksName: item.name,
+								baseDone: false,
+								desiredDone: true,
+								serverDone: false,
+								serverRevision: 1,
+								hasConflict: false,
+								userLogin: "alice",
+								createdAt: "",
+							},
+						],
+					},
+				],
+			};
+			await act(async () => {
+				pending.resolve(updated);
+				await waitFor(async () => expect(await getCachedInstallationBoard("alice")).toEqual(updated));
+			});
+			expect(await getCachedInstallationBoard("alice")).toEqual(updated);
+			expect(result.current.data.processingGroups[0]?.changes[0]?.kksItemId).toBe(item.id);
+			expect(await getInstallationOutboxChanges("alice")).toHaveLength(0);
+			expect(readUpdate).toHaveBeenCalledTimes(1);
+			expect(read).not.toHaveBeenCalled();
+		} finally {
+			pending.resolve(board);
+			interval.mockRestore();
+		}
 	});
 });

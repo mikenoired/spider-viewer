@@ -5,6 +5,7 @@ import { canEditInstallation } from "@/lib/auth/shared";
 
 import {
 	applyInstallationPendingGroupSchema,
+	installationBoardRevisionSchema,
 	saveInstallationKksSchema,
 	submitInstallationOfflineChangesSchema,
 } from "./shared";
@@ -24,6 +25,15 @@ export const getInstallationBoardData = createServerFn({ method: "GET" }).handle
 	const { getActiveInstallationBoardData } = await import("./queries.server");
 	return getActiveInstallationBoardData();
 });
+
+export const getInstallationBoardUpdate = createServerFn({ method: "GET" })
+	.validator(installationBoardRevisionSchema)
+	.handler(async ({ data }) => {
+		await requireSession();
+		// Keep the PostgreSQL implementation inside the server handler, as with the full read above.
+		const { getActiveInstallationBoardData } = await import("./queries.server");
+		return getActiveInstallationBoardData(data);
+	});
 
 export const getInstallationImportSnapshot = createServerFn({ method: "GET" }).handler(async () => {
 	await requireInstallationEditor();

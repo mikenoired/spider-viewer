@@ -95,12 +95,14 @@ async function exportDailyReport(snapshotKind: DashboardData["snapshotKind"], le
 
 export function CableMapView({
 	data,
+	onViewChange,
 	canEditProgress,
 	canManageManualRooms,
 	role,
 	session,
 }: {
-	data: DashboardData;
+	data: DashboardData | Pick<DashboardData, "priorityLists" | "zoneConnections">;
+	onViewChange: (view: string) => void;
 	canEditProgress: boolean;
 	canManageManualRooms: boolean;
 	role: UserRole;
@@ -110,9 +112,12 @@ export function CableMapView({
 	const [exportingLevel, setExportingLevel] = useState<string | null>(null);
 
 	const canExportDailyReport = canViewAudit(role);
-	const levelBands = useMemo(() => buildLevelBands(data.levels), [data.levels]);
+	const map = "levels" in data ? data : null;
+	const levels = map?.levels;
+	const levelBands = useMemo(() => (levels ? buildLevelBands(levels) : []), [levels]);
 	const [flat, setFlat] = useState(false);
-	const [view, setView] = useState("kanban");
+	const view = map ? "map" : "kanban";
+	const snapshotKind = map?.snapshotKind ?? "demolition";
 	const [selectedList, setSelectedList] = useState<PriorityRoomListView | null>(null);
 	const handleDailyReportExport = useCallback(
 		async (level?: string) => {
@@ -123,14 +128,14 @@ export function CableMapView({
 			startDailyReportExport(level, setExportingLevel, setExportingDailyReport);
 
 			try {
-				await exportDailyReport(data.snapshotKind, level);
+				await exportDailyReport(snapshotKind, level);
 			} catch (error) {
 				toast.error(getDailyReportExportErrorMessage(error, level));
 			} finally {
 				finishDailyReportExport(level, setExportingLevel, setExportingDailyReport);
 			}
 		},
-		[canExportDailyReport, data.snapshotKind]
+		[canExportDailyReport, snapshotKind]
 	);
 
 	const mapProps = {
@@ -143,7 +148,7 @@ export function CableMapView({
 		handleDailyReportExport,
 	};
 	return (
-		<Tabs value={view} onValueChange={setView} className="min-h-0 min-w-0 flex-1 gap-0">
+		<Tabs value={view} onValueChange={onViewChange} className="min-h-0 min-w-0 flex-1 gap-0">
 			<div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-4">
 				<TabsList aria-label="Вид карты демонтажа">
 					<TabsTrigger value="kanban" className="px-3">
@@ -160,7 +165,7 @@ export function CableMapView({
 						lists={data.priorityLists}
 						onSelectList={setSelectedList}
 					/>
-				) : data.snapshot ? (
+				) : map?.snapshot ? (
 					<div className="ml-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
 						<h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
 							<BoxIcon className="size-5 text-sky-600 dark:text-sky-300" aria-hidden="true" />
@@ -195,12 +200,12 @@ export function CableMapView({
 				/>
 			</TabsContent>
 			<TabsContent value="map" className="min-h-0 min-w-0 overflow-auto [container-type:size]">
-				{!data.snapshot ? (
+				{!map?.snapshot ? (
 					<div className="px-4 pt-4">
 						<Card className="border-dashed">
 							<CardHeader>
 								<CardTitle>Активный граф пока не загружен</CardTitle>
-								<CardDescription>{getEmptySnapshotDescription(data.snapshotKind)}</CardDescription>
+								<CardDescription>{getEmptySnapshotDescription(snapshotKind)}</CardDescription>
 							</CardHeader>
 							<CardContent className="flex flex-wrap items-center gap-3">
 								<Badge variant="secondary">Ожидание данных</Badge>
@@ -218,9 +223,9 @@ export function CableMapView({
 				) : (
 					<div className="flex h-[100cqh] flex-col">
 						{flat ? (
-							<FlatMap {...mapProps} data={data} />
+							<FlatMap {...mapProps} data={map} />
 						) : (
-							<UnitSection key={data.snapshot.id} {...mapProps} />
+							<UnitSection key={map.snapshot.id} {...mapProps} />
 						)}
 					</div>
 				)}

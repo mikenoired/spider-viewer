@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
 	ArrowDownIcon,
 	ArrowUpDownIcon,
@@ -36,6 +37,12 @@ const fields = [
 ] as const;
 const columns = [...fields, ["progress", "Готовность"], ["progressUpdatedAt", "Обновлено (МСК)"]] as const;
 
+// Budget three monospace characters for the sort icon and its gap.
+const headerWidths = columns.map(([, label]) => label.length + 3);
+const maxColumnCharacters = 44;
+
+type Search = { query: string; version: number; sort?: CableSort };
+
 const progressDate = new Intl.DateTimeFormat("ru-RU", {
 	dateStyle: "short",
 	timeStyle: "short",
@@ -45,11 +52,7 @@ const progressDate = new Intl.DateTimeFormat("ru-RU", {
 function CableSearch() {
 	const [input, setInput] = useState("");
 	const [fit, setFit] = useState(false);
-	const [search, setSearch] = useState<{
-		query: string;
-		version: number;
-		sort?: CableSort;
-	}>({
+	const [search, setSearch] = useState<Search>({
 		query: "",
 		version: 0,
 	});
@@ -132,40 +135,35 @@ function CableSearch() {
 				role="region"
 				aria-label="Реестр кабелей"
 				tabIndex={0}
-				className="scrollbar-soft min-h-0 flex-1 overflow-auto focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-				<div className={fit ? "w-full" : "w-max min-w-full"}>
-					<table
-						aria-label="Состояние кабелей"
-						className={cn("w-full border-separate border-spacing-0 font-mono text-xs", fit && "table-fixed")}>
-						<CableHead fit={fit} sort={search.sort} disabled={Boolean(search.query)} onSort={sortBy} />
-						<CableResults
-							key={search.version}
-							query={search.query}
-							sort={search.sort}
-							sortScrollLeft={sortScrollLeft}
-							viewport={viewport}
-						/>
-					</table>
-				</div>
+				className="scrollbar-soft min-h-0 flex-1 overflow-auto [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+				<CableTable
+					fit={fit}
+					search={search}
+					onSort={sortBy}
+					sortScrollLeft={sortScrollLeft}
+					viewport={viewport}
+				/>
 			</div>
 		</section>
 	);
 }
 
 function CableHead({
+	head,
 	fit,
 	sort,
 	disabled,
 	onSort,
 }: {
+	head: RefObject<HTMLTableSectionElement | null>;
 	fit: boolean;
 	sort: CableSort | undefined;
 	disabled: boolean;
 	onSort: (field: CableSort["field"]) => void;
 }) {
 	return (
-		<thead className="sticky top-0 z-10 bg-muted">
-			<tr>
+		<thead ref={head} className="sticky top-0 z-10 bg-muted">
+			<tr aria-rowindex={1}>
 				{columns.map(([field, label]) => {
 					const direction = sort?.field === field ? sort.direction : undefined;
 					const Icon =
@@ -211,32 +209,42 @@ function CableHead({
 	);
 }
 
-type PageRequest = { after?: CableCursor };
-type PageResult = { request: PageRequest; pages: CableSearchPage[]; failed: boolean };
+type PageRequest = { search: Search; after?: CableCursor };
+type LoadedPage = CableSearchPage & { end: number };
+type PageResult = { request: PageRequest; pages: LoadedPage[]; widths: number[]; failed: boolean };
 
-function CableResults({
-	query,
-	sort,
+function CableTable({
+	fit,
+	search,
+	onSort,
 	sortScrollLeft,
 	viewport,
 }: {
-	query: string;
-	sort?: CableSort;
+	fit: boolean;
+	search: Search;
+	onSort: (field: CableSort["field"]) => void;
 	sortScrollLeft: RefObject<number | null>;
 	viewport: RefObject<HTMLDivElement | null>;
 }) {
-	const [request, setRequest] = useState<PageRequest>({});
-	const [result, setResult] = useState<PageResult>();
-	const sentinel = useRef<HTMLDivElement>(null);
+	const { query, sort } = search;
+	const firstRequest = useMemo<PageRequest>(() => ({ search }), [search]);
+	const [queued, setRequest] = useState(firstRequest);
+	const [latest, setResult] = useState<PageResult>();
+	const request = queued.search === search ? queued : firstRequest;
+	const result = latest?.request.search === search ? latest : undefined;
+	const head = useRef<HTMLTableSectionElement>(null);
 	const match = useMemo(
 		() => (query ? new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "giu") : null),
 		[query]
 	);
 	const pending = result?.request !== request;
 	const firstPage = result?.pages[0];
-	const next = result?.pages.at(-1)?.nextCursor;
+	const lastPage = result?.pages.at(-1);
+	const count = lastPage?.end ?? 0;
+	const next = lastPage?.nextCursor;
 	const failed = !pending && result?.failed;
 	const empty = !pending && firstPage?.rows.length === 0;
+	const hasStatus = pending || failed || empty;
 
 	useLayoutEffect(() => {
 		if (!firstPage || sortScrollLeft.current === null || !viewport.current) return;
@@ -249,49 +257,65 @@ function CableResults({
 		void searchCables({ data: { query, sort, after: request.after }, signal: controller.signal }).then(
 			(page) => {
 				if (!controller.signal.aborted) {
-					setResult((previous) => ({
-						request,
-						pages: previous ? [...previous.pages, page] : [page],
-						failed: false,
-					}));
+					setResult((previous) => {
+						const current = previous?.request.search === request.search ? previous : undefined;
+						const pages = current?.pages ?? [];
+						const end = (pages.at(-1)?.end ?? 0) + page.rows.length;
+						return {
+							request,
+							pages: [...pages, { ...page, end }],
+							widths: extendColumnWidths(current?.widths ?? headerWidths, page.rows),
+							failed: false,
+						};
+					});
 				}
 			},
 			() => {
 				if (!controller.signal.aborted) {
-					setResult((previous) => ({ request, pages: previous?.pages ?? [], failed: true }));
+					setResult((previous) => {
+						const current = previous?.request.search === request.search ? previous : undefined;
+						return {
+							request,
+							pages: current?.pages ?? [],
+							widths: current?.widths ?? headerWidths,
+							failed: true,
+						};
+					});
 				}
 			}
 		);
 		return () => controller.abort();
 	}, [query, request, sort]);
 
-	useEffect(() => {
-		if (!next || pending || failed || !viewport.current || !sentinel.current) return;
-		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries.at(-1)?.isIntersecting) {
-					observer.disconnect();
-					setRequest({ after: next });
-				}
-			},
-			{ root: viewport.current, rootMargin: "0px 0px 96px" }
-		);
-		observer.observe(sentinel.current);
-		return () => observer.disconnect();
-	}, [failed, next, pending, viewport]);
-
 	return (
-		<>
-			<tbody>
-				{result?.pages.map(({ rows }) => (
-					<CableRows key={rows[0]?.id ?? "empty"} rows={rows} match={match} />
-				))}
-			</tbody>
-			{next || pending || failed || empty ? (
+		<table
+			aria-label="Состояние кабелей"
+			aria-rowcount={lastPage && !next ? count + 1 + Number(hasStatus) : -1}
+			className="w-full table-fixed border-separate border-spacing-0 font-mono text-xs">
+			{!fit ? (
+				<colgroup>
+					{columns.map(([field], index) => (
+						<col
+							key={field}
+							style={{ width: `min(20rem, calc(${(result?.widths ?? headerWidths)[index]}ch + 1rem))` }}
+						/>
+					))}
+				</colgroup>
+			) : null}
+			<CableHead head={head} fit={fit} sort={sort} disabled={Boolean(query)} onSort={onSort} />
+			<CableWindow
+				key={search.version}
+				pages={result?.pages}
+				count={count}
+				head={head}
+				viewport={viewport}
+				match={match}
+				onEndReached={next && !pending && !failed ? () => setRequest({ search, after: next }) : undefined}
+			/>
+			{hasStatus ? (
 				<tfoot>
-					<tr>
+					<tr aria-rowindex={count + 2}>
 						<td colSpan={columns.length} className="p-0">
-							{next ? <div ref={sentinel} className="h-px" aria-hidden="true" /> : null}
 							{pending ? (
 								<p role="status" className="sticky left-0 w-fit px-2 py-1 text-sm text-muted-foreground">
 									Загрузка…
@@ -316,13 +340,156 @@ function CableResults({
 					</tr>
 				</tfoot>
 			) : null}
-		</>
+		</table>
 	);
 }
 
-const CableRows = memo(function CableRows({ rows, match }: { rows: CableSearchRow[]; match: RegExp | null }) {
-	return rows.map((row) => (
-		<tr key={row.id} className="even:bg-muted/30 hover:bg-muted/60">
+function extendColumnWidths(previous: number[], rows: CableSearchRow[]) {
+	let widths = previous;
+	for (const [index, [field]] of fields.entries()) {
+		let width = previous[index]!;
+		for (const row of rows) {
+			if (width >= maxColumnCharacters) break;
+			const value = row[field];
+			if (value.length <= width) continue;
+			let lineLength = 0;
+			for (let char = 0; char < value.length && width < maxColumnCharacters; char++) {
+				const code = value.charCodeAt(char);
+				if (code === 10 || code === 13) lineLength = 0;
+				else width = Math.max(width, ++lineLength);
+			}
+		}
+		if (width !== previous[index]) {
+			if (widths === previous) widths = [...previous];
+			widths[index] = width;
+		}
+	}
+	return widths;
+}
+
+function rowAt(pages: LoadedPage[], index: number) {
+	let left = 0;
+	let right = pages.length - 1;
+	while (left < right) {
+		const mid = (left + right) >>> 1;
+		if (index < pages[mid]!.end) right = mid;
+		else left = mid + 1;
+	}
+	const page = pages[left]!;
+	return page.rows[index - (page.end - page.rows.length)]!;
+}
+
+function CableWindow({
+	pages,
+	count,
+	head,
+	viewport,
+	match,
+	onEndReached,
+}: {
+	pages: LoadedPage[] | undefined;
+	count: number;
+	head: RefObject<HTMLTableSectionElement | null>;
+	viewport: RefObject<HTMLDivElement | null>;
+	match: RegExp | null;
+	onEndReached?: () => void;
+}) {
+	const body = useRef<HTMLTableSectionElement>(null);
+	const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
+		count,
+		getScrollElement: () => viewport.current,
+		estimateSize: () => 24,
+		overscan: 8,
+	});
+	const items = virtualizer.getVirtualItems();
+	const top = items[0]?.start ?? 0;
+	const last = items.at(-1);
+	const bottom = virtualizer.getTotalSize() - (last?.end ?? 0);
+
+	// Measure-based scroll corrections can move a physical sentinel out of view
+	// when jumping to the end. The rendered range already includes overscan.
+	const reachedEnd = last?.index === count - 1;
+	useEffect(() => {
+		if (reachedEnd) onEndReached?.();
+	}, [onEndReached, reachedEnd]);
+
+	useLayoutEffect(() => {
+		const header = head.current?.rows[0];
+		if (!header) return;
+
+		// Watch the columns, not just the table: their widths can redistribute without
+		// changing the table's overall width. Observing rows only updates mounted rows.
+		const cells = Array.from(header.cells);
+		const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+		const observer = new ResizeObserver((entries) => {
+			let changed = false;
+			for (const { target, borderBoxSize, contentRect } of entries) {
+				const index = (target as HTMLTableCellElement).cellIndex;
+				const width = borderBoxSize?.[0]?.inlineSize ?? contentRect.width;
+				if (widths[index] === width) continue;
+				widths[index] = width;
+				changed = true;
+			}
+			const scroll = viewport.current;
+			if (!changed || !scroll) return;
+			// A sticky header consumes its own height both in flow and over the rows,
+			// so scrollTop is also the visible offset within the table body.
+			const offset = scroll.scrollTop;
+			const anchor = virtualizer.getVirtualItemForOffset(offset);
+			virtualizer.measure();
+			body.current?.querySelectorAll<HTMLTableRowElement>("tr[data-index]").forEach((row) => {
+				virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight);
+			});
+			if (anchor && offset > 0) virtualizer.scrollToIndex(anchor.index, { align: "start" });
+		});
+		for (const cell of cells) observer.observe(cell, { box: "border-box" });
+		return () => observer.disconnect();
+	}, [head, viewport, virtualizer]);
+
+	return (
+		<tbody ref={body}>
+			{top > 0 ? <CableSpacer height={top} /> : null}
+			{pages?.length
+				? items.map(({ index, key }) => (
+						<CableRow
+							key={key}
+							index={index}
+							row={rowAt(pages, index)}
+							match={match}
+							measure={virtualizer.measureElement}
+						/>
+					))
+				: null}
+			{bottom > 0 ? <CableSpacer height={bottom} /> : null}
+		</tbody>
+	);
+}
+
+function CableSpacer({ height }: { height: number }) {
+	return (
+		<tr aria-hidden="true">
+			<td colSpan={columns.length} className="p-0" style={{ height }} />
+		</tr>
+	);
+}
+
+const CableRow = memo(function CableRow({
+	index,
+	row,
+	match,
+	measure,
+}: {
+	index: number;
+	row: CableSearchRow;
+	match: RegExp | null;
+	measure: (row: HTMLTableRowElement | null) => void;
+}) {
+	return (
+		<tr
+			ref={measure}
+			data-index={index}
+			aria-rowindex={index + 2}
+			className={cn("hover:bg-muted/60", index % 2 === 1 && "bg-muted/30")}>
 			{fields.map(([field]) => (
 				<td key={field} className="max-w-80 px-2 py-1 align-top whitespace-pre-wrap [overflow-wrap:anywhere]">
 					{row[field] ? highlight(row[field], match) : "—"}
@@ -335,7 +502,7 @@ const CableRows = memo(function CableRows({ rows, match }: { rows: CableSearchRo
 				{row.progressUpdatedAt ? progressDate.format(new Date(row.progressUpdatedAt)) : "—"}
 			</td>
 		</tr>
-	));
+	);
 });
 
 function highlight(value: string, match: RegExp | null) {

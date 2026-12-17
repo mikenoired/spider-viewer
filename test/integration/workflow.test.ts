@@ -9,7 +9,11 @@ import * as Xlsx from "xlsx";
 import type { AuthSession } from "@/lib/auth/shared";
 import { saveCableProgressChanges } from "@/lib/cable-map/history.server";
 import { ensureCanonicalCableBase, importWorkbookFromFormData } from "@/lib/cable-map/import.server";
-import { getActiveDashboardData } from "@/lib/cable-map/queries.server";
+import {
+	getActiveDashboardData,
+	getDemolitionImportSummary,
+	getDemolitionKanbanData,
+} from "@/lib/cable-map/queries.server";
 import { getRemarksData } from "@/lib/cable-map/remarks.server";
 import { importCableTaskListFromFormData, transitionKanbanTask } from "@/lib/cable-map/task-workflow.server";
 import * as schema from "@/lib/db/schema";
@@ -173,6 +177,64 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		expect((await db.select().from(schema.installationKksItems))[0].revision).toBe(2);
 	});
 
+	it("suppresses unchanged installation polls and invalidates revisions after board writes", async () => {
+		const empty = await getActiveInstallationBoardData();
+		expect(empty.snapshot).toBeNull();
+		await expect(getActiveInstallationBoardData(empty.revision)).resolves.toBeNull();
+
+		const { snapshot, group, item } = await installation();
+		const initial = (await getActiveInstallationBoardData(empty.revision))!;
+		expect(initial.snapshot?.id).toBe(snapshot.id);
+		await db.update(schema.users).set({ passwordHash: "changed" }).where(eq(schema.users.id, other.id));
+		await expect(getActiveInstallationBoardData(initial.revision)).resolves.toBeNull();
+
+		// An update without a bumped timestamp or item revision still changes the board.
+		await db
+			.update(schema.installationKksItems)
+			.set({ isDone: true })
+			.where(eq(schema.installationKksItems.id, item.id));
+		const saved = (await getActiveInstallationBoardData(initial.revision))!;
+		expect(saved.columns.done[0]?.kksItems[0]?.id).toBe(item.id);
+
+		await submitInstallationOfflineChanges(
+			{
+				userId: skm.id,
+				snapshotId: snapshot.id,
+				changes: [
+					{
+						clientMutationId: randomUUID(),
+						groupId: group.id,
+						kksItemId: item.id,
+						baseDone: true,
+						desiredDone: false,
+					},
+				],
+			},
+			skm
+		);
+		const queued = (await getActiveInstallationBoardData(saved.revision))!;
+		const pending = queued.processingGroups[0]?.changes[0];
+		expect(pending?.kksItemId).toBe(item.id);
+		await db
+			.update(schema.installationPendingChanges)
+			.set({ status: "applied" })
+			.where(eq(schema.installationPendingChanges.id, pending.id));
+		const applied = (await getActiveInstallationBoardData(queued.revision))!;
+		expect(applied.processingGroups).toEqual([]);
+
+		await db.delete(schema.installationKksGroups).where(eq(schema.installationKksGroups.id, group.id));
+		const deleted = (await getActiveInstallationBoardData(applied.revision))!;
+		expect(deleted.columns).toEqual({ not_started: [], in_progress: [], done: [] });
+
+		await db
+			.update(schema.installationSnapshots)
+			.set({ isActive: false })
+			.where(eq(schema.installationSnapshots.id, snapshot.id));
+		const cleared = (await getActiveInstallationBoardData(deleted.revision))!;
+		expect(cleared.snapshot).toBeNull();
+		await expect(getActiveInstallationBoardData(cleared.revision)).resolves.toBeNull();
+	});
+
 	it("refreshes pending conflicts and rejects an approval from a stale screen", async () => {
 		const { snapshot, group, item } = await installation();
 		await submitInstallationOfflineChanges(
@@ -298,6 +360,14 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		).toBe(true);
 	});
 
+	it("shows Kanban lists without an active demolition snapshot", async () => {
+		const card = await list();
+		const data = await getDemolitionKanbanData();
+		expect(data.priorityLists.map(({ id }) => id)).toEqual([card.id]);
+		expect(data.zoneConnections).toBeUndefined();
+		expect(await getDemolitionImportSummary()).toBeNull();
+	});
+
 	it("keeps independent Kanban lists available for remarks", async () => {
 		const card = await list();
 		const data = await getRemarksData(master);
@@ -368,6 +438,12 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		expect(first.snapshotId).not.toBe(second.snapshotId);
 		expect(second).toMatchObject({ rowCount: 4, groupCount: 4, levelCount: 4 });
 		expect(dashboard.snapshot).toMatchObject({ levelCount: 4, roomCount: 4 });
+		expect(await getDemolitionImportSummary()).toMatchObject({
+			rowCount: 4,
+			levelCount: 4,
+			groupCount: 4,
+			roomCount: 4,
+		});
 		expect(dashboard.levels.map((level) => level.level)).toEqual(["41,4", "Гермообъём · 25,7", "3,6", "0"]);
 		const groups = dashboard.levels.flatMap((level) => level.cleanGroups);
 		expect(groups.every((group) => group.showDestinationRooms)).toBe(true);
@@ -435,6 +511,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		).toEqual(["А101", "А103"]);
 		expect(groups.reduce((count, group) => count + group.cableCount, 0)).toBe(3);
 		expect(groups.reduce((length, group) => length + group.totalLength, 0)).toBe(45);
+		expect((await getDemolitionKanbanData()).zoneConnections).toEqual(dashboard.zoneConnections);
 		expect(dashboard.zoneConnections).toEqual([
 			{ fromZone: "ЗКД", toZone: "", cableCount: 1 },
 			{ fromZone: "ЗКД", toZone: "МЗ", cableCount: 1 },

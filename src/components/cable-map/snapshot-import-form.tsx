@@ -12,7 +12,14 @@ import { Input } from "@/components/ui/input";
 import { uploadWorkbook } from "@/lib/cable-map/functions";
 import type { SnapshotSummaryView } from "@/lib/cable-map/shared";
 
-export function SnapshotImportForm({ snapshot }: { snapshot: SnapshotSummaryView | null }) {
+export function SnapshotImportForm({
+	snapshot,
+}: {
+	snapshot: Pick<
+		SnapshotSummaryView,
+		"fileName" | "fileType" | "rowCount" | "levelCount" | "groupCount" | "roomCount"
+	> | null;
+}) {
 	const router = useRouter();
 	const navigate = useNavigate();
 	const [pending, setPending] = useState(false);

@@ -84,6 +84,8 @@ export type InstallationSnapshotView = {
 };
 
 export type InstallationBoardData = {
+	// Older IndexedDB entries predate board revisions.
+	revision?: string;
 	snapshot: InstallationSnapshotView | null;
 	columns: Record<InstallationVisibleColumnId, InstallationGroupView[]>;
 	processingGroups: InstallationProcessingGroupView[];
@@ -103,6 +105,8 @@ export type InstallationKksChangeInput = {
 	item: InstallationKksView;
 	isDone: boolean;
 };
+
+export const installationBoardRevisionSchema = z.string().min(1).max(64);
 
 export const saveInstallationKksSchema = z.object({
 	snapshotId: z.string().uuid(),

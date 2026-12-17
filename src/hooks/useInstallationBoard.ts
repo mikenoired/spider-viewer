@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
 	applyInstallationPendingGroup,
 	getInstallationBoardData,
+	getInstallationBoardUpdate,
 	saveInstallationKks,
 	submitInstallationOfflineChanges,
 } from "@/lib/installation/functions";
@@ -138,79 +139,127 @@ export function useInstallationBoard(initialData: InstallationBoardData, canEdit
 	const [pending, setPending] = useState(false);
 	const [outboxCount, setOutboxCount] = useState(0);
 	const [staleOutboxCount, setStaleOutboxCount] = useState(0);
-	const flushing = useRef(false);
-	const refreshGeneration = useRef(0);
+	const serverBoard = useRef(initialData);
+	const boardTasks = useRef(Promise.resolve());
+	const synchronizations = useRef(0);
+	const needsOutboxReconciliation = useRef(false);
 	const snapshotId = data.snapshot?.id ?? null;
 
-	const refresh = useCallback(async () => {
-		const generation = ++refreshGeneration.current;
-		const nextData = await getInstallationBoardData();
-		const allChanges = await getInstallationOutboxChanges(userId);
-		const currentChanges = allChanges.filter((change) => change.snapshotId === nextData.snapshot?.id);
-		if (generation !== refreshGeneration.current) return;
-		setData(applyOfflineChanges(nextData, currentChanges));
-		setOutboxCount(currentChanges.length);
-		setStaleOutboxCount(allChanges.length - currentChanges.length);
-		await saveCachedInstallationBoard(nextData, userId);
-	}, [userId]);
+	const runBoardTask = useCallback((task: () => Promise<void>) => {
+		// A later refresh must not be overwritten by an older read or cache write.
+		const next = boardTasks.current.then(task);
+		boardTasks.current = next.catch(() => undefined);
+		return next;
+	}, []);
+
+	const displayBoard = useCallback(
+		(board: InstallationBoardData, allChanges: InstallationOfflineOutboxChange[]) => {
+			const current = allChanges.filter((change) => change.snapshotId === board.snapshot?.id);
+			serverBoard.current = board;
+			setData(applyOfflineChanges(board, current));
+			setOutboxCount(current.length);
+			setStaleOutboxCount(allChanges.length - current.length);
+			needsOutboxReconciliation.current = false;
+		},
+		[]
+	);
+
+	const refreshBoard = useCallback(
+		async (conditional: boolean) => {
+			const previous = serverBoard.current;
+			const next =
+				conditional && previous.revision
+					? await getInstallationBoardUpdate({ data: previous.revision })
+					: await getInstallationBoardData();
+			if (!next && !needsOutboxReconciliation.current) return;
+
+			displayBoard(next ?? previous, await getInstallationOutboxChanges(userId));
+			if (next && (!next.revision || next.revision !== previous.revision)) {
+				await saveCachedInstallationBoard(next, userId);
+			}
+		},
+		[displayBoard, userId]
+	);
+
+	const refresh = useCallback(() => runBoardTask(() => refreshBoard(false)), [refreshBoard, runBoardTask]);
 
 	useEffect(() => {
 		let active = true;
-		void (async () => {
-			try {
-				const [cached, changes] = await Promise.all([
-					getCachedInstallationBoard(userId),
-					getInstallationOutboxChanges(userId),
-				]);
-				if (!active) return;
-				const board = initialData.snapshot ? initialData : (cached ?? initialData);
-				const current = changes.filter((change) => change.snapshotId === board.snapshot?.id);
-				setData(applyOfflineChanges(board, current));
-				setOutboxCount(current.length);
-				setStaleOutboxCount(changes.length - current.length);
-				if (initialData.snapshot) await saveCachedInstallationBoard(initialData, userId);
-			} catch (error) {
+		void runBoardTask(async () => {
+			if (!active) return;
+			const [cached, changes] = await Promise.all([
+				getCachedInstallationBoard(userId),
+				getInstallationOutboxChanges(userId),
+			]);
+			if (!active) return;
+			const board = initialData.snapshot ? initialData : (cached ?? initialData);
+			displayBoard(board, changes);
+			if (initialData.snapshot && (!initialData.revision || initialData.revision !== cached?.revision)) {
+				await saveCachedInstallationBoard(initialData, userId);
+			}
+		}).catch((error) => {
+			if (active) {
 				toast.error(error instanceof Error ? error.message : "Не удалось открыть офлайн-хранилище.");
 			}
-		})();
+		});
 		return () => {
 			active = false;
 		};
-	}, [initialData, userId]);
+	}, [displayBoard, initialData, runBoardTask, userId]);
 
-	const flushOfflineChanges = useCallback(async () => {
-		if (!canEdit || !snapshotId || flushing.current) return;
-		flushing.current = true;
-		try {
-			const outbox = await getInstallationOutboxChanges(userId, snapshotId);
-			if (!outbox.length) return;
-			await submitInstallationOfflineChanges({
-				data: { userId, snapshotId, changes: getLatestOfflineChanges(outbox) },
+	const synchronize = useCallback(
+		(poll: boolean) => {
+			if (poll && synchronizations.current > 0) return Promise.resolve();
+			synchronizations.current++;
+			return runBoardTask(async () => {
+				if (navigator.onLine === false) return;
+				const activeSnapshotId = serverBoard.current.snapshot?.id;
+				let flushed = false;
+				try {
+					if (canEdit && activeSnapshotId) {
+						const outbox = await getInstallationOutboxChanges(userId, activeSnapshotId);
+						if (outbox.length) {
+							await submitInstallationOfflineChanges({
+								data: { userId, snapshotId: activeSnapshotId, changes: getLatestOfflineChanges(outbox) },
+							});
+							await removeInstallationOutboxChanges(outbox.map((change) => change.clientMutationId));
+							needsOutboxReconciliation.current = true;
+							flushed = true;
+						}
+					}
+				} catch (error) {
+					toast.error(
+						error instanceof Error ? error.message : "Не удалось синхронизировать офлайн-изменения."
+					);
+				}
+
+				if (!poll && !flushed) return;
+				try {
+					await refreshBoard(true);
+					if (flushed) toast.info("Офлайн-изменения перенесены в колонку «В обработке».");
+				} catch (error) {
+					if (flushed) {
+						toast.error(error instanceof Error ? error.message : "Не удалось обновить монтаж.");
+					}
+				}
+			}).finally(() => {
+				synchronizations.current--;
 			});
-			await removeInstallationOutboxChanges(outbox.map((change) => change.clientMutationId));
-			await refresh();
-			toast.info("Офлайн-изменения перенесены в колонку «В обработке».");
-		} catch (error) {
-			toast.error(error instanceof Error ? error.message : "Не удалось синхронизировать офлайн-изменения.");
-		} finally {
-			flushing.current = false;
-		}
-	}, [canEdit, snapshotId, userId, refresh]);
+		},
+		[canEdit, refreshBoard, runBoardTask, userId]
+	);
 
 	useEffect(() => {
-		if (isOnline && navigator.onLine !== false) void flushOfflineChanges();
-	}, [isOnline, flushOfflineChanges]);
+		if (isOnline && navigator.onLine !== false) void synchronize(false);
+	}, [isOnline, snapshotId, synchronize]);
 
 	useEffect(() => {
 		if (!isOnline) return;
 		const timer = window.setInterval(() => {
-			if (document.visibilityState === "hidden") return;
-			void flushOfflineChanges()
-				.then(refresh)
-				.catch(() => undefined);
+			if (document.visibilityState !== "hidden") return synchronize(true);
 		}, installationRefreshIntervalMs);
 		return () => window.clearInterval(timer);
-	}, [isOnline, refresh, flushOfflineChanges]);
+	}, [isOnline, synchronize]);
 
 	const persistChanges = useCallback(
 		async (changes: InstallationKksChangeInput[]) => {
@@ -264,9 +313,9 @@ export function useInstallationBoard(initialData: InstallationBoardData, canEdit
 			if (!latest.length) return;
 			await persistChanges(latest);
 			setData((current) => updateBoardItems(current, latest));
-			if (isOnline) await flushOfflineChanges();
+			if (isOnline) await synchronize(false);
 		},
-		[snapshotId, canEdit, persistChanges, isOnline, flushOfflineChanges]
+		[snapshotId, canEdit, persistChanges, isOnline, synchronize]
 	);
 
 	const applyProcessingGroup = useCallback(

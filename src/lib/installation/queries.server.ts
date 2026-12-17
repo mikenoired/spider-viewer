@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
 
 import { getDb } from "@/lib/db";
 import {
@@ -20,7 +20,8 @@ import {
 	type InstallationVisibleColumnId,
 } from "./shared";
 
-type DbClient = ReturnType<typeof getDb>;
+type DbClient = Pick<ReturnType<typeof getDb>, "select">;
+type VersionedInstallationBoard = InstallationBoardData & { revision: string };
 type ActiveInstallationSnapshot = NonNullable<Awaited<ReturnType<typeof getActiveInstallationSnapshot>>>;
 type InstallationGroupRow = Awaited<ReturnType<typeof getInstallationGroupRows>>[number];
 type InstallationItemRow = Awaited<ReturnType<typeof getInstallationItemRows>>[number];
@@ -41,22 +42,60 @@ function createEmptyColumns(): Record<InstallationVisibleColumnId, InstallationG
 	};
 }
 
+const snapshotFields = {
+	id: installationSnapshots.id,
+	fileName: installationSnapshots.fileName,
+	fileType: installationSnapshots.fileType,
+	rowCount: installationSnapshots.rowCount,
+	summary: installationSnapshots.summary,
+	createdAt: installationSnapshots.createdAt,
+};
+
 async function getActiveInstallationSnapshot(db: DbClient) {
 	const [snapshot] = await db
-		.select({
-			id: installationSnapshots.id,
-			fileName: installationSnapshots.fileName,
-			fileType: installationSnapshots.fileType,
-			rowCount: installationSnapshots.rowCount,
-			summary: installationSnapshots.summary,
-			createdAt: installationSnapshots.createdAt,
-		})
+		.select(snapshotFields)
 		.from(installationSnapshots)
 		.where(eq(installationSnapshots.isActive, true))
 		.orderBy(desc(installationSnapshots.createdAt))
 		.limit(1);
 
 	return snapshot ?? null;
+}
+
+function getInstallationRowsRevision(
+	table: typeof installationKksGroups | typeof installationKksItems | typeof installationPendingChanges,
+	filter?: SQL
+) {
+	// Each visible tuple version participates, including rows changed by transactions that commit out of order.
+	// Restrict pending rows just like the board so leaving pending counts as removing a row.
+	return sql`(
+		select concat_ws(':', count(*), bit_xor(hashtextextended(concat_ws(':', ${table.id}, ${table}.xmin, ${table}.ctid), 0)))
+		from ${table}
+		where ${and(eq(table.snapshotId, installationSnapshots.id), filter)}
+	)`;
+}
+
+async function getActiveInstallationBoardRevision(db: DbClient) {
+	const pendingRevision = getInstallationRowsRevision(
+		installationPendingChanges,
+		eq(installationPendingChanges.status, "pending")
+	);
+	const [snapshot] = await db
+		.select({
+			id: installationSnapshots.id,
+			revision: sql<string>`md5(concat_ws('|',
+				${installationSnapshots.id}, ${installationSnapshots}.xmin, ${installationSnapshots}.ctid,
+				${getInstallationRowsRevision(installationKksGroups)},
+				${getInstallationRowsRevision(installationKksItems)},
+				${pendingRevision}
+			))`,
+		})
+		.from(installationSnapshots)
+		.where(eq(installationSnapshots.isActive, true))
+		.orderBy(desc(installationSnapshots.createdAt))
+		.limit(1);
+
+	return snapshot;
 }
 
 function createSnapshotView(snapshot: ActiveInstallationSnapshot): InstallationSnapshotView {
@@ -131,7 +170,7 @@ async function getInstallationPendingRows(db: DbClient, snapshotId: string) {
 				eq(installationPendingChanges.status, "pending")
 			)
 		)
-		.orderBy(asc(installationPendingChanges.createdAt));
+		.orderBy(asc(installationPendingChanges.createdAt), asc(installationPendingChanges.id));
 }
 
 function groupItemsByGroupId(rows: InstallationItemRow[]) {
@@ -249,27 +288,35 @@ export async function getActiveInstallationImportSnapshot(): Promise<Installatio
 		: null;
 }
 
-export async function getActiveInstallationBoardData(): Promise<InstallationBoardData> {
-	const db = getDb();
-	const snapshot = await getActiveInstallationSnapshot(db);
+export function getActiveInstallationBoardData(): Promise<VersionedInstallationBoard>;
+export function getActiveInstallationBoardData(
+	knownRevision: string
+): Promise<VersionedInstallationBoard | null>;
+export async function getActiveInstallationBoardData(knownRevision?: string) {
+	return getDb().transaction(
+		async (tx): Promise<VersionedInstallationBoard | null> => {
+			const active = await getActiveInstallationBoardRevision(tx);
+			const revision = active?.revision ?? "empty";
+			if (knownRevision === revision) return null;
+			if (!active) {
+				return { revision, snapshot: null, columns: createEmptyColumns(), processingGroups: [] };
+			}
 
-	if (!snapshot) {
-		return {
-			snapshot: null,
-			columns: createEmptyColumns(),
-			processingGroups: [],
-		};
-	}
+			const [snapshot, groupRows, itemRows, pendingRows] = await Promise.all([
+				getActiveInstallationSnapshot(tx),
+				getInstallationGroupRows(tx, active.id),
+				getInstallationItemRows(tx, active.id),
+				getInstallationPendingRows(tx, active.id),
+			]);
 
-	const [groupRows, itemRows, pendingRows] = await Promise.all([
-		getInstallationGroupRows(db, snapshot.id),
-		getInstallationItemRows(db, snapshot.id),
-		getInstallationPendingRows(db, snapshot.id),
-	]);
-
-	return {
-		snapshot: createSnapshotView(snapshot),
-		columns: buildColumns(groupRows, itemRows),
-		processingGroups: buildProcessingGroups(groupRows, itemRows, pendingRows),
-	};
+			return {
+				revision,
+				snapshot: createSnapshotView(snapshot!),
+				columns: buildColumns(groupRows, itemRows),
+				processingGroups: buildProcessingGroups(groupRows, itemRows, pendingRows),
+			};
+		},
+		// The revision and the full board must describe the same committed data.
+		{ isolationLevel: "repeatable read", accessMode: "read only" }
+	);
 }

@@ -5,6 +5,12 @@ import { requireRole, requireSession } from "@/lib/auth/guards";
 import { canEditProgress, canViewAudit } from "@/lib/auth/shared";
 
 import {
+	getActiveDashboardData,
+	getDemolitionImportSummary,
+	getDemolitionKanbanData,
+	getHistoryEntries,
+} from "./queries.server";
+import {
 	createKanbanRemarkSchema,
 	createManualRoomSchema,
 	createRemarkSchema,
@@ -26,13 +32,21 @@ import {
 
 export const getDashboardData = createServerFn({ method: "GET" }).handler(async () => {
 	await requireSession();
-	const { getActiveDashboardData } = await import("./queries.server");
 	return getActiveDashboardData("demolition");
+});
+
+export const getDemolitionKanban = createServerFn({ method: "GET" }).handler(async () => {
+	await requireSession();
+	return getDemolitionKanbanData();
+});
+
+export const getDemolitionImportSnapshot = createServerFn({ method: "GET" }).handler(async () => {
+	await requireRole(["super-admin"]);
+	return getDemolitionImportSummary();
 });
 
 export const getInstallationDashboardData = createServerFn({ method: "GET" }).handler(async () => {
 	await requireSession();
-	const { getActiveDashboardData } = await import("./queries.server");
 	return getActiveDashboardData("installation");
 });
 
@@ -227,7 +241,6 @@ export const getHistory = createServerFn({ method: "GET" })
 			throw new Error("Недостаточно прав для просмотра истории.");
 		}
 
-		const { getHistoryEntries } = await import("./queries.server");
 		return getHistoryEntries(data);
 	});
 
@@ -240,7 +253,6 @@ export const getBackdatedHistory = createServerFn({ method: "GET" })
 			throw new Error("Недостаточно прав для просмотра истории.");
 		}
 
-		const { getHistoryEntries } = await import("./queries.server");
 		return getHistoryEntries(data, {
 			backdatedOnly: true,
 		});

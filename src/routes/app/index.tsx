@@ -2,15 +2,18 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { CableMapView } from "@/components/cable-map/cable-map-view";
 import { canEditProgress, canManageManualRooms } from "@/lib/auth/shared";
-import { getDashboardData } from "@/lib/cable-map/functions";
+import { getDashboardData, getDemolitionKanban } from "@/lib/cable-map/functions";
 
 export const Route = createFileRoute("/app/")({
-	loader: async () => getDashboardData(),
+	validateSearch: (search): { view?: "map" } => (search.view === "map" ? { view: "map" } : {}),
+	loaderDeps: ({ search }) => ({ view: search.view }),
+	loader: ({ deps }) => (deps.view === "map" ? getDashboardData() : getDemolitionKanban()),
 	component: AppHomePage,
 });
 
 function AppHomePage() {
 	const data = Route.useLoaderData();
+	const navigate = Route.useNavigate();
 	const { auth } = Route.useRouteContext();
 
 	if (!auth) return null;
@@ -18,6 +21,9 @@ function AppHomePage() {
 	return (
 		<CableMapView
 			data={data}
+			onViewChange={(view) => {
+				void navigate({ search: { view: view === "map" ? "map" : undefined } });
+			}}
 			canEditProgress={canEditProgress(auth.role)}
 			canManageManualRooms={canManageManualRooms(auth.role)}
 			role={auth.role}
