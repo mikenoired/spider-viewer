@@ -37,7 +37,7 @@ export const getInstallationDashboardData = createServerFn({ method: "GET" }).ha
 });
 
 export const uploadWorkbook = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 		const { importWorkbookFromFormData } = await import("./import.server");
@@ -45,7 +45,7 @@ export const uploadWorkbook = createServerFn({ method: "POST" })
 	});
 
 export const uploadPriorityRoomList = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 
@@ -54,7 +54,7 @@ export const uploadPriorityRoomList = createServerFn({ method: "POST" })
 	});
 
 export const analyzeCableTaskList = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { analyzeCableTaskListFromFormData } = await import("./task-workflow.server");
@@ -62,7 +62,7 @@ export const analyzeCableTaskList = createServerFn({ method: "POST" })
 	});
 
 export const uploadCableTaskList = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { importCableTaskListFromFormData } = await import("./task-workflow.server");
@@ -70,7 +70,7 @@ export const uploadCableTaskList = createServerFn({ method: "POST" })
 	});
 
 export const updatePriorityListKanbanStatus = createServerFn({ method: "POST" })
-	.inputValidator(updatePriorityListKanbanStatusSchema)
+	.validator(updatePriorityListKanbanStatusSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 		const { transitionKanbanTask } = await import("./task-workflow.server");
@@ -78,7 +78,7 @@ export const updatePriorityListKanbanStatus = createServerFn({ method: "POST" })
 	});
 
 export const transitionKanbanTask = createServerFn({ method: "POST" })
-	.inputValidator(transitionKanbanTaskSchema)
+	.validator(transitionKanbanTaskSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { transitionKanbanTask: transition } = await import("./task-workflow.server");
@@ -86,7 +86,7 @@ export const transitionKanbanTask = createServerFn({ method: "POST" })
 	});
 
 export const getKanbanTaskData = createServerFn({ method: "GET" })
-	.inputValidator((listId: string) => listId)
+	.validator((listId: string) => listId)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { getKanbanTaskData: getData } = await import("./task-workflow.server");
@@ -94,7 +94,7 @@ export const getKanbanTaskData = createServerFn({ method: "GET" })
 	});
 
 export const createTaskComment = createServerFn({ method: "POST" })
-	.inputValidator(createTaskCommentSchema)
+	.validator(createTaskCommentSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { createTaskComment: create } = await import("./task-workflow.server");
@@ -102,7 +102,7 @@ export const createTaskComment = createServerFn({ method: "POST" })
 	});
 
 export const createKanbanRemark = createServerFn({ method: "POST" })
-	.inputValidator(createKanbanRemarkSchema)
+	.validator(createKanbanRemarkSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { createKanbanRemark: create } = await import("./task-workflow.server");
@@ -110,7 +110,7 @@ export const createKanbanRemark = createServerFn({ method: "POST" })
 	});
 
 export const updateTaskItemCompletion = createServerFn({ method: "POST" })
-	.inputValidator(updateTaskItemCompletionSchema)
+	.validator(updateTaskItemCompletionSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { updateTaskItemCompletion: update } = await import("./task-workflow.server");
@@ -118,7 +118,7 @@ export const updateTaskItemCompletion = createServerFn({ method: "POST" })
 	});
 
 export const splitKanbanTask = createServerFn({ method: "POST" })
-	.inputValidator(splitKanbanTaskSchema)
+	.validator(splitKanbanTaskSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { splitKanbanTask: split } = await import("./task-workflow.server");
@@ -126,7 +126,7 @@ export const splitKanbanTask = createServerFn({ method: "POST" })
 	});
 
 export const revertKanbanTaskEvent = createServerFn({ method: "POST" })
-	.inputValidator(revertKanbanTaskEventSchema)
+	.validator(revertKanbanTaskEventSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 		const { revertKanbanTaskEvent: revert } = await import("./task-workflow.server");
@@ -158,7 +158,7 @@ export const getRemarksData = createServerFn({ method: "GET" }).handler(async ()
 });
 
 export const getRemarkDetails = createServerFn({ method: "GET" })
-	.inputValidator(z.uuid())
+	.validator(z.uuid())
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { getRemarkDetails: getDetails } = await import("./remarks.server");
@@ -166,7 +166,7 @@ export const getRemarkDetails = createServerFn({ method: "GET" })
 	});
 
 export const createRemark = createServerFn({ method: "POST" })
-	.inputValidator(createRemarkSchema)
+	.validator(createRemarkSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { createRemark: create } = await import("./remarks.server");
@@ -174,7 +174,7 @@ export const createRemark = createServerFn({ method: "POST" })
 	});
 
 export const updateRemarkStatus = createServerFn({ method: "POST" })
-	.inputValidator(updateRemarkStatusSchema)
+	.validator(updateRemarkStatusSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 		const { updateRemarkStatus: update } = await import("./remarks.server");
@@ -182,7 +182,7 @@ export const updateRemarkStatus = createServerFn({ method: "POST" })
 	});
 
 export const updatePriorityRoomKanbanStatus = createServerFn({ method: "POST" })
-	.inputValidator(updatePriorityRoomKanbanStatusSchema)
+	.validator(updatePriorityRoomKanbanStatusSchema)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { updatePriorityRoomKanbanState } = await import("./priority-room-kanban.server");
@@ -190,7 +190,7 @@ export const updatePriorityRoomKanbanStatus = createServerFn({ method: "POST" })
 	});
 
 export const saveCableProgress = createServerFn({ method: "POST" })
-	.inputValidator(saveCableProgressSchema)
+	.validator(saveCableProgressSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 
@@ -203,7 +203,7 @@ export const saveCableProgress = createServerFn({ method: "POST" })
 	});
 
 export const createManualRoom = createServerFn({ method: "POST" })
-	.inputValidator(createManualRoomSchema)
+	.validator(createManualRoomSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 		const { createManualGroupRoom } = await import("./manual-rooms.server");
@@ -211,7 +211,7 @@ export const createManualRoom = createServerFn({ method: "POST" })
 	});
 
 export const deleteManualRoom = createServerFn({ method: "POST" })
-	.inputValidator(deleteManualRoomSchema)
+	.validator(deleteManualRoomSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 		const { deleteManualGroupRoom } = await import("./manual-rooms.server");
@@ -219,7 +219,7 @@ export const deleteManualRoom = createServerFn({ method: "POST" })
 	});
 
 export const getHistory = createServerFn({ method: "GET" })
-	.inputValidator(dateRangeSchema.optional())
+	.validator(dateRangeSchema.optional())
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 
@@ -232,7 +232,7 @@ export const getHistory = createServerFn({ method: "GET" })
 	});
 
 export const getBackdatedHistory = createServerFn({ method: "GET" })
-	.inputValidator(dateRangeSchema.optional())
+	.validator(dateRangeSchema.optional())
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 
@@ -247,7 +247,7 @@ export const getBackdatedHistory = createServerFn({ method: "GET" })
 	});
 
 export const downloadHistoryDocx = createServerFn({ method: "POST" })
-	.inputValidator(exportHistorySchema)
+	.validator(exportHistorySchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 
@@ -268,7 +268,7 @@ export const downloadHistoryDocx = createServerFn({ method: "POST" })
 	});
 
 export const downloadBackdatedDocx = createServerFn({ method: "POST" })
-	.inputValidator(exportBackdatedSchema)
+	.validator(exportBackdatedSchema)
 	.handler(async ({ data }) => {
 		const session = await requireRole(["super-admin"]);
 
@@ -311,7 +311,7 @@ export const downloadDailyHistoryDocx = createServerFn({ method: "POST" })
 	});
 
 export const attachKanbanFile = createServerFn({ method: "POST" })
-	.inputValidator((data: FormData) => data)
+	.validator((data: FormData) => data)
 	.handler(async ({ data }) => {
 		const session = await requireSession();
 		const { addTaskAttachment } = await import("./task-attachments.server");
@@ -319,7 +319,7 @@ export const attachKanbanFile = createServerFn({ method: "POST" })
 	});
 
 export const downloadKanbanFile = createServerFn({ method: "POST" })
-	.inputValidator((id: string) => id)
+	.validator((id: string) => id)
 	.handler(async ({ data }) => {
 		await requireSession();
 		const { downloadTaskAttachment } = await import("./task-attachments.server");

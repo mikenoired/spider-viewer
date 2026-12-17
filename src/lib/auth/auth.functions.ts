@@ -24,21 +24,21 @@ export const getAuthBootstrapState = createServerFn({ method: "GET" }).handler(a
 });
 
 export const login = createServerFn({ method: "POST" })
-	.inputValidator(loginSchema)
+	.validator(loginSchema)
 	.handler(async ({ data }) => {
 		const { loginWithCredentials } = await import("./server");
 		return loginWithCredentials(data);
 	});
 
 export const registerUser = createServerFn({ method: "POST" })
-	.inputValidator(registerSchema)
+	.validator(registerSchema)
 	.handler(async ({ data }) => {
 		const { registerWithCredentials } = await import("./server");
 		return registerWithCredentials(data);
 	});
 
 export const createManagedUser = createServerFn({ method: "POST" })
-	.inputValidator(createManagedUserSchema)
+	.validator(createManagedUserSchema)
 	.handler(async ({ data }) => {
 		const creator = await requireRole(["super-admin"]);
 		const { createManagedUser } = await import("./server");
@@ -46,7 +46,7 @@ export const createManagedUser = createServerFn({ method: "POST" })
 	});
 
 export const updateManagedUserRole = createServerFn({ method: "POST" })
-	.inputValidator(updateManagedUserRoleSchema)
+	.validator(updateManagedUserRoleSchema)
 	.handler(async ({ data }) => {
 		const reviewer = await requireRole(["super-admin"]);
 		const { updateManagedUserRole } = await import("./server");
@@ -54,7 +54,7 @@ export const updateManagedUserRole = createServerFn({ method: "POST" })
 	});
 
 export const updateManagedUserDepartment = createServerFn({ method: "POST" })
-	.inputValidator(updateManagedUserDepartmentSchema)
+	.validator(updateManagedUserDepartmentSchema)
 	.handler(async ({ data }) => {
 		const reviewer = await requireRole(["super-admin"]);
 		const { updateManagedUserDepartment } = await import("./server");
@@ -68,7 +68,7 @@ export const getManagedUsers = createServerFn({ method: "GET" }).handler(async (
 });
 
 export const approveUserRegistration = createServerFn({ method: "POST" })
-	.inputValidator(userModerationSchema)
+	.validator(userModerationSchema)
 	.handler(async ({ data }) => {
 		const reviewer = await requireRole(["super-admin"]);
 		const { approvePendingUser } = await import("./server");
@@ -76,7 +76,7 @@ export const approveUserRegistration = createServerFn({ method: "POST" })
 	});
 
 export const rejectUserRegistration = createServerFn({ method: "POST" })
-	.inputValidator(userModerationSchema)
+	.validator(userModerationSchema)
 	.handler(async ({ data }) => {
 		const reviewer = await requireRole(["super-admin"]);
 		const { rejectPendingUser } = await import("./server");
@@ -91,7 +91,7 @@ export const logout = createServerFn({ method: "POST" }).handler(async () => {
 });
 
 export const updateManagedUserLogin = createServerFn({ method: "POST" })
-	.inputValidator(updateManagedUserLoginSchema)
+	.validator(updateManagedUserLoginSchema)
 	.handler(async ({ data }) => {
 		const actor = await requireRole(["super-admin"]);
 		const { updateManagedUserLogin } = await import("./server");
@@ -99,7 +99,7 @@ export const updateManagedUserLogin = createServerFn({ method: "POST" })
 	});
 
 export const updateManagedUserPassword = createServerFn({ method: "POST" })
-	.inputValidator(updateManagedUserPasswordSchema)
+	.validator(updateManagedUserPasswordSchema)
 	.handler(async ({ data }) => {
 		const actor = await requireRole(["super-admin"]);
 		const { updateManagedUserPassword } = await import("./server");
@@ -107,7 +107,7 @@ export const updateManagedUserPassword = createServerFn({ method: "POST" })
 	});
 
 export const changeOwnPassword = createServerFn({ method: "POST" })
-	.inputValidator(changeOwnPasswordSchema)
+	.validator(changeOwnPasswordSchema)
 	.handler(async ({ data }) => {
 		const actor = await requireSession();
 		const { changeOwnPassword } = await import("./server");
@@ -115,7 +115,7 @@ export const changeOwnPassword = createServerFn({ method: "POST" })
 	});
 
 export const deleteManagedUser = createServerFn({ method: "POST" })
-	.inputValidator(userModerationSchema)
+	.validator(userModerationSchema)
 	.handler(async ({ data }) => {
 		const actor = await requireRole(["super-admin"]);
 		const { deleteManagedUser } = await import("./server");

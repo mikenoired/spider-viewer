@@ -15,7 +15,7 @@ function requireComplaintsEnabled() {
 
 // Server-only database modules are loaded inside handlers so they never enter the browser bundle.
 export const createComplaint = createServerFn({ method: "POST" })
-	.inputValidator(createComplaintSchema)
+	.validator(createComplaintSchema)
 	.handler(async ({ data }) => {
 		requireComplaintsEnabled();
 		const session = await requireSession();
@@ -31,7 +31,7 @@ export const listComplaints = createServerFn({ method: "GET" }).handler(async ()
 });
 
 export const getComplaintImages = createServerFn({ method: "GET" })
-	.inputValidator(complaintIdSchema)
+	.validator(complaintIdSchema)
 	.handler(async ({ data }) => {
 		requireComplaintsEnabled();
 		await requireRole(["super-admin"]);
@@ -47,7 +47,7 @@ export const getComplaintCount = createServerFn({ method: "GET" }).handler(async
 });
 
 export const markComplaintViewed = createServerFn({ method: "POST" })
-	.inputValidator(complaintIdSchema)
+	.validator(complaintIdSchema)
 	.handler(async ({ data }) => {
 		requireComplaintsEnabled();
 		const session = await requireRole(["super-admin"]);
@@ -56,7 +56,7 @@ export const markComplaintViewed = createServerFn({ method: "POST" })
 	});
 
 export const setComplaintStatus = createServerFn({ method: "POST" })
-	.inputValidator(complaintStatusInputSchema)
+	.validator(complaintStatusInputSchema)
 	.handler(async ({ data }) => {
 		requireComplaintsEnabled();
 		await requireRole(["super-admin"]);

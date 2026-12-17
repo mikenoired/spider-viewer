@@ -83,7 +83,7 @@ function afterCursor(cursor: CableCursor, sort: CableSort | undefined) {
 }
 
 export const searchCables = createServerFn({ method: "POST" })
-	.inputValidator(searchInput)
+	.validator(searchInput)
 	.handler(async ({ data }): Promise<CableSearchPage> => {
 		setResponseHeader("cache-control", "private, no-store");
 		await requireSession();

@@ -32,7 +32,7 @@ export const getInstallationImportSnapshot = createServerFn({ method: "GET" }).h
 });
 
 export const uploadInstallationWorkbook = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { importInstallationWorkbookFromFormData } = await import("./import.server");
@@ -41,7 +41,7 @@ export const uploadInstallationWorkbook = createServerFn({ method: "POST" })
 	});
 
 export const uploadInstallationPhoto = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { archiveInstallationPhoto } = await import("@/lib/installation-photo/uploads.server");
@@ -49,7 +49,7 @@ export const uploadInstallationPhoto = createServerFn({ method: "POST" })
 	});
 
 export const uploadInstallationCableBase = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { importInstallationCableBaseFromFormData } = await import("./import.server");
@@ -58,7 +58,7 @@ export const uploadInstallationCableBase = createServerFn({ method: "POST" })
 	});
 
 export const uploadInstallationProgressWorkbooks = createServerFn({ method: "POST" })
-	.inputValidator((input: FormData) => input)
+	.validator((input: FormData) => input)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { importInstallationProgressFromFormData } = await import("./progress-import.server");
@@ -67,7 +67,7 @@ export const uploadInstallationProgressWorkbooks = createServerFn({ method: "POS
 	});
 
 export const saveInstallationKks = createServerFn({ method: "POST" })
-	.inputValidator(saveInstallationKksSchema)
+	.validator(saveInstallationKksSchema)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { saveInstallationKksState } = await import("./mutations.server");
@@ -76,7 +76,7 @@ export const saveInstallationKks = createServerFn({ method: "POST" })
 	});
 
 export const submitInstallationOfflineChanges = createServerFn({ method: "POST" })
-	.inputValidator(submitInstallationOfflineChangesSchema)
+	.validator(submitInstallationOfflineChangesSchema)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { submitInstallationOfflineChanges } = await import("./mutations.server");
@@ -85,7 +85,7 @@ export const submitInstallationOfflineChanges = createServerFn({ method: "POST" 
 	});
 
 export const applyInstallationPendingGroup = createServerFn({ method: "POST" })
-	.inputValidator(applyInstallationPendingGroupSchema)
+	.validator(applyInstallationPendingGroupSchema)
 	.handler(async ({ data }) => {
 		const session = await requireInstallationEditor();
 		const { applyInstallationPendingGroup } = await import("./mutations.server");
