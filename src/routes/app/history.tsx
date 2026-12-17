@@ -15,16 +15,13 @@ export const Route = createFileRoute("/app/history")({
 	beforeLoad: ({ context }) => {
 		if (context.auth?.role !== "super-admin") throw redirect({ to: "/app" });
 	},
-	loader: async () => {
+	loader: async ({ abortController: { signal } }) => {
 		const today = getTodayIso();
-
-		const entries = await getHistory({
-			data: {
-				from: today,
-				to: today,
-			},
-		});
-		return { entries, actions: await getAccountActions({ data: undefined }) };
+		const [entries, actions] = await Promise.all([
+			getHistory({ data: { from: today, to: today }, signal }),
+			getAccountActions({ data: undefined, signal }),
+		]);
+		return { entries, actions };
 	},
 	component: HistoryPage,
 });

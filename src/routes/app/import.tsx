@@ -9,10 +9,10 @@ export const Route = createFileRoute("/app/import")({
 	beforeLoad: ({ context }) => {
 		if (context.auth?.role !== "super-admin") throw redirect({ to: "/app" });
 	},
-	loader: async () => {
+	loader: async ({ abortController }) => {
 		const [demolitionSnapshot, installationSnapshot] = await Promise.all([
-			getDemolitionImportSnapshot(),
-			getInstallationImportSnapshot(),
+			getDemolitionImportSnapshot({ signal: abortController.signal }),
+			getInstallationImportSnapshot({ signal: abortController.signal }),
 		]);
 
 		return {

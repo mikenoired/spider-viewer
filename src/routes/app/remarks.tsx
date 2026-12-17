@@ -4,7 +4,7 @@ import { RemarksPanel } from "@/components/cable-map/remarks-panel";
 import { getRemarksData } from "@/lib/cable-map/functions";
 
 export const Route = createFileRoute("/app/remarks")({
-	loader: async () => getRemarksData(),
+	loader: ({ abortController }) => getRemarksData({ signal: abortController.signal }),
 	component: RemarksPage,
 });
 

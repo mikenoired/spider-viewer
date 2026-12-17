@@ -12,10 +12,11 @@ export const Route = createFileRoute("/app/backdated")({
 	beforeLoad: ({ context }) => {
 		if (context.auth?.role !== "super-admin") throw redirect({ to: "/app" });
 	},
-	loader: async () => {
+	loader: ({ abortController }) => {
 		const today = getTodayIso();
 
 		return getBackdatedHistory({
+			signal: abortController.signal,
 			data: {
 				from: today,
 				to: today,

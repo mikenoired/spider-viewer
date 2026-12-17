@@ -14,7 +14,7 @@ export const Route = createFileRoute("/app/users")({
 	validateSearch: (search): UsersSearch => ({
 		create: search.create === "1" || search.create === true,
 	}),
-	loader: async () => getManagedUsers(),
+	loader: ({ abortController }) => getManagedUsers({ signal: abortController.signal }),
 	component: UsersPage,
 });
 

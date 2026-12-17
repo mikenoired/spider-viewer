@@ -5,7 +5,7 @@ import { canEditInstallation } from "@/lib/auth/shared";
 import { getInstallationBoardData } from "@/lib/installation/functions";
 
 export const Route = createFileRoute("/app/installation")({
-	loader: async () => getInstallationBoardData(),
+	loader: ({ abortController }) => getInstallationBoardData({ signal: abortController.signal }),
 	component: InstallationPage,
 });
 
