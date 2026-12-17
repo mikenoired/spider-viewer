@@ -23,7 +23,7 @@ import {
 	importSnapshots,
 } from "@/lib/db/schema";
 import { createLogger } from "@/lib/logger";
-import { getRedis } from "@/lib/redis";
+import { appendRedisAuditEntries, getRedis } from "@/lib/redis";
 
 import { getHistoryEntries } from "./queries.server";
 import { getTodayIsoInMoscow } from "./report-utils";
@@ -77,24 +77,16 @@ async function pushAuditEntriesToRedis(entries: HistoryEntryView[]) {
 	try {
 		await Promise.race([
 			(async () => {
-				const redis = await getRedis();
+				const redis = getRedis();
 				const payloads = entries.map((entry) => JSON.stringify(entry));
-				await redis
-					.multi()
-					.lPush("spider-viewer:audit", payloads)
-					.lTrim("spider-viewer:audit", 0, 999)
-					.exec();
+				await appendRedisAuditEntries(redis, "spider-viewer:audit", payloads);
 
 				const backdatedPayloads = entries
 					.filter((entry) => entry.isBackdated)
 					.map((entry) => JSON.stringify(entry));
 
 				if (backdatedPayloads.length > 0) {
-					await redis
-						.multi()
-						.lPush("spider-viewer:audit:backdated", backdatedPayloads)
-						.lTrim("spider-viewer:audit:backdated", 0, 999)
-						.exec();
+					await appendRedisAuditEntries(redis, "spider-viewer:audit:backdated", backdatedPayloads);
 				}
 			})(),
 			new Promise<never>((_, reject) => {

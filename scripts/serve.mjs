@@ -4,8 +4,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
 
+import { RedisClient } from "bun";
 import postgres from "postgres";
-import { createClient } from "redis";
 
 import { logger } from "./logger.mjs";
 
@@ -126,15 +126,11 @@ async function runReadinessChecks() {
 	}
 
 	if (process.env.REDIS_URL) {
-		const redis = createClient({ url: process.env.REDIS_URL });
-
+		const redis = new RedisClient(process.env.REDIS_URL, { connectionTimeout: 5000, autoReconnect: false });
 		try {
-			await redis.connect();
 			await redis.ping();
 		} finally {
-			if (redis.isOpen) {
-				await redis.quit();
-			}
+			redis.close();
 		}
 	} else if (healthcheckRedisRequired) {
 		throw new Error("REDIS_URL is not configured.");

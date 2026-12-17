@@ -1,5 +1,5 @@
+import { RedisClient } from "bun";
 import postgres from "postgres";
-import { createClient } from "redis";
 
 import { backupDatabase } from "./backup-db";
 
@@ -69,16 +69,11 @@ export async function clearHistory(
 
 export async function clearAuditCache() {
 	if (!process.env.REDIS_URL) return;
-	const redis = createClient({
-		url: process.env.REDIS_URL,
-		socket: { connectTimeout: 5000, reconnectStrategy: false },
-	});
-	redis.on("error", () => {});
+	const redis = new RedisClient(process.env.REDIS_URL, { connectionTimeout: 5000, autoReconnect: false });
 	try {
-		await redis.connect();
-		await redis.del(["spider-viewer:audit", "spider-viewer:audit:backdated"]);
+		await redis.del("spider-viewer:audit", "spider-viewer:audit:backdated");
 	} finally {
-		if (redis.isOpen) redis.destroy();
+		redis.close();
 	}
 }
 
