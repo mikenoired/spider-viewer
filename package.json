@@ -4,7 +4,7 @@
 	"type": "module",
 	"packageManager": "bun@1.4.5",
 	"scripts": {
-		"prepare:ocr-assets": "node ./scripts/prepare-ocr-assets.mjs",
+		"prepare:ocr-assets": "bun ./scripts/prepare-ocr-assets.mjs",
 		"dev": "bun run prepare:ocr-assets && vite dev --port 3000",
 		"build": "bun run prepare:ocr-assets && vite build",
 		"start": "bun ./scripts/serve.mjs",
