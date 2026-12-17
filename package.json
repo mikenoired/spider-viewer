@@ -88,8 +88,7 @@
 		"fake-indexeddb": "^6.2.9",
 		"oxlint": "1.98.0",
 		"typescript": "^7.0.2",
-		"vite": "^8.4.4",
-		"vite-tsconfig-paths": "^6.1.1"
+		"vite": "^8.4.4"
 	},
 	"overrides": {
 		"onnxruntime-web": "1.24.3"
