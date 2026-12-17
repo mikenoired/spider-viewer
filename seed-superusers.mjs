@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 
-import { SQL } from "bun";
 import { randomBytes, scrypt } from "node:crypto";
 import { promisify } from "node:util";
+
+import { SQL } from "bun";
 
 const scryptAsync = promisify(scrypt);
 const SCRYPT_KEY_LENGTH = 64;
