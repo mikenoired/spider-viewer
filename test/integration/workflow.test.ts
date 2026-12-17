@@ -24,7 +24,6 @@ import {
 } from "@/lib/installation/mutations.server";
 import { getActiveInstallationBoardData } from "@/lib/installation/queries.server";
 
-const originalRedisUrl = process.env.REDIS_URL;
 const testUrl = process.env.APP_TEST_DATABASE_URL;
 describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 	let client: ReturnType<typeof postgres>;
@@ -41,7 +40,6 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 	let statements = 0;
 
 	beforeAll(() => {
-		delete process.env.REDIS_URL;
 		if (!testUrl || testUrl === process.env.DATABASE_URL || !/test/i.test(new URL(testUrl).pathname)) {
 			throw new Error("APP_TEST_DATABASE_URL must name a separate disposable test database.");
 		}
@@ -64,8 +62,6 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 	});
 	afterAll(async () => {
 		globalThis.__spiderViewerDb__ = undefined;
-		if (originalRedisUrl === undefined) delete process.env.REDIS_URL;
-		else process.env.REDIS_URL = originalRedisUrl;
 		if (client) await client.end();
 	});
 

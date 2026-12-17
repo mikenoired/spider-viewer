@@ -4,16 +4,14 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { RedisClient } from "bun";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 
 import { backupDatabase, pruneBackups } from "../../scripts/backup-db";
-import { clearAuditCache, clearHistory } from "../../scripts/clear-history";
+import { clearHistory } from "../../scripts/clear-history";
 import { getStorageClient } from "../../scripts/storage";
 import * as schema from "../../src/lib/db/schema";
 import { archiveInstallationPhoto } from "../../src/lib/installation-photo/uploads.server";
-import { appendRedisAuditEntries } from "../../src/lib/redis";
 import { archiveUpload } from "../../src/lib/uploads.server";
 
 const url = process.env.STORAGE_TEST_DATABASE_URL;
@@ -101,46 +99,6 @@ describe.skipIf(!url)("storage and history maintenance on disposable PostgreSQL"
 		await writer;
 		expect((await cleanup).counts.events).toBe(1);
 		expect((await clearHistory(db, false)).counts.events).toBe(0);
-	});
-	it.skipIf(!process.env.STORAGE_TEST_REDIS_URL)(
-		"keeps the newest 1000 audit entries in Redis order",
-		async () => {
-			const redis = new RedisClient(process.env.STORAGE_TEST_REDIS_URL);
-			const key = `storage-test:${randomUUID()}`;
-			try {
-				await appendRedisAuditEntries(redis, key, ["previous"]);
-				await appendRedisAuditEntries(
-					redis,
-					key,
-					Array.from({ length: 1100 }, (_, i) => String(i))
-				);
-				expect(await redis.lrange(key, 0, -1)).toEqual(
-					Array.from({ length: 1000 }, (_, i) => String(1099 - i))
-				);
-			} finally {
-				await redis.del(key);
-				redis.close();
-			}
-		}
-	);
-	it.skipIf(!process.env.STORAGE_TEST_REDIS_URL)("deletes only the two audit keys", async () => {
-		const old = process.env.REDIS_URL;
-		process.env.REDIS_URL = process.env.STORAGE_TEST_REDIS_URL;
-		const redis = new RedisClient(process.env.STORAGE_TEST_REDIS_URL);
-		try {
-			await redis.set("spider-viewer:audit", "old");
-			await redis.set("spider-viewer:audit:backdated", "old");
-			await redis.set("storage-test:preserve", "keep");
-			await clearAuditCache();
-			expect(await redis.exists("spider-viewer:audit")).toBe(false);
-			expect(await redis.exists("spider-viewer:audit:backdated")).toBe(false);
-			expect(await redis.get("storage-test:preserve")).toBe("keep");
-		} finally {
-			await redis.del("storage-test:preserve");
-			redis.close();
-			if (old === undefined) delete process.env.REDIS_URL;
-			else process.env.REDIS_URL = old;
-		}
 	});
 	it.skipIf(!process.env.STORAGE_TEST_S3)(
 		"archives byte-identical originals and verifies a real pg_dump round trip",

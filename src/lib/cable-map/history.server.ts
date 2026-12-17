@@ -22,8 +22,6 @@ import {
 	importedCableRows,
 	importSnapshots,
 } from "@/lib/db/schema";
-import { createLogger } from "@/lib/logger";
-import { appendRedisAuditEntries, getRedis } from "@/lib/redis";
 
 import { getHistoryEntries } from "./queries.server";
 import { getTodayIsoInMoscow } from "./report-utils";
@@ -31,8 +29,6 @@ import type { DateRangeInput, HistoryEntryView, SaveCableProgressInput, Snapshot
 
 const historyTableColumnWidths = [1500, 1300, 1400, 2600, 1500, 900, 900, 900] as const;
 const historyReportTableColumnWidths = [1500, 1300, 1400, 2400, 1400, 900, 900, 900, 1200] as const;
-const logger = createLogger({ module: "cable-progress-history" });
-const redisAuditTimeoutMs = 1_500;
 
 function getTodayInMoscow() {
 	return getTodayIsoInMoscow();
@@ -69,34 +65,6 @@ function createRangeLabel(range?: DateRangeInput) {
 	}
 
 	return `${range?.from ? getDateLabel(range.from) : "..."} — ${range?.to ? getDateLabel(range.to) : "..."}`;
-}
-
-async function pushAuditEntriesToRedis(entries: HistoryEntryView[]) {
-	if (entries.length === 0 || !process.env.REDIS_URL) return;
-
-	try {
-		await Promise.race([
-			(async () => {
-				const redis = getRedis();
-				const payloads = entries.map((entry) => JSON.stringify(entry));
-				await appendRedisAuditEntries(redis, "spider-viewer:audit", payloads);
-
-				const backdatedPayloads = entries
-					.filter((entry) => entry.isBackdated)
-					.map((entry) => JSON.stringify(entry));
-
-				if (backdatedPayloads.length > 0) {
-					await appendRedisAuditEntries(redis, "spider-viewer:audit:backdated", backdatedPayloads);
-				}
-			})(),
-			new Promise<never>((_, reject) => {
-				setTimeout(() => reject(new Error("Redis audit timeout")), redisAuditTimeoutMs);
-			}),
-		]);
-	} catch (error) {
-		// Redis is only a short-lived audit cache; the PostgreSQL transaction is already committed.
-		logger.warn({ err: error }, "Skipping Redis audit cache update");
-	}
 }
 
 export async function saveCableProgressChanges(input: SaveCableProgressInput, session: AuthSession) {
@@ -223,7 +191,7 @@ export async function saveCableProgressChanges(input: SaveCableProgressInput, se
 		};
 	}
 
-	const historyEntries = await db.transaction(async (tx) => {
+	await db.transaction(async (tx) => {
 		for (const auditRow of auditRows) {
 			await tx
 				.insert(cableProgress)
@@ -265,67 +233,29 @@ export async function saveCableProgressChanges(input: SaveCableProgressInput, se
 			}
 		}
 
-		const insertedRows = await tx
-			.insert(cableChangeAuditLogs)
-			.values(
-				auditRows.map((auditRow) => ({
-					snapshotId: group.snapshotId,
-					groupId: group.id,
-					roomId: auditRow.roomId,
-					cableRowId: auditRow.cableRowId,
-					roomName: auditRow.roomName,
-					cableLabel: auditRow.cableLabel,
-					shaft: auditRow.shaft,
-					userId: session.id,
-					userLogin: session.login,
-					changedAt: now,
-					effectiveDate,
-					isBackdated,
-					oldProgress: auditRow.oldProgress,
-					newProgress: auditRow.newProgress,
-					createdAt: now,
-				}))
-			)
-			.returning({
-				id: cableChangeAuditLogs.id,
-				cableId: cableChangeAuditLogs.cableRowId,
-				cableLabel: cableChangeAuditLogs.cableLabel,
-				roomName: cableChangeAuditLogs.roomName,
-				shaft: cableChangeAuditLogs.shaft,
-				userLogin: cableChangeAuditLogs.userLogin,
-				oldProgress: cableChangeAuditLogs.oldProgress,
-				newProgress: cableChangeAuditLogs.newProgress,
-				changedAt: cableChangeAuditLogs.changedAt,
-				effectiveDate: cableChangeAuditLogs.effectiveDate,
-				isBackdated: cableChangeAuditLogs.isBackdated,
-				groupId: cableChangeAuditLogs.groupId,
-			});
-
-		return insertedRows.map(
-			(entry) =>
-				({
-					id: entry.id,
-					cableId: entry.cableId,
-					cableLabel: entry.cableLabel,
-					roomName: entry.roomName,
-					shaft: entry.shaft,
-					userLogin: entry.userLogin,
-					oldProgress: entry.oldProgress,
-					newProgress: entry.newProgress,
-					changedAt: entry.changedAt.toISOString(),
-					effectiveDate: entry.effectiveDate,
-					isBackdated: entry.isBackdated,
-					groupId: entry.groupId,
-					level: null,
-					levelOrder: null,
-				}) satisfies HistoryEntryView
+		await tx.insert(cableChangeAuditLogs).values(
+			auditRows.map((auditRow) => ({
+				snapshotId: group.snapshotId,
+				groupId: group.id,
+				roomId: auditRow.roomId,
+				cableRowId: auditRow.cableRowId,
+				roomName: auditRow.roomName,
+				cableLabel: auditRow.cableLabel,
+				shaft: auditRow.shaft,
+				userId: session.id,
+				userLogin: session.login,
+				changedAt: now,
+				effectiveDate,
+				isBackdated,
+				oldProgress: auditRow.oldProgress,
+				newProgress: auditRow.newProgress,
+				createdAt: now,
+			}))
 		);
 	});
 
-	await pushAuditEntriesToRedis(historyEntries);
-
 	return {
-		changedCount: historyEntries.length,
+		changedCount: auditRows.length,
 	};
 }
 

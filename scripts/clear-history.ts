@@ -1,4 +1,3 @@
-import { RedisClient } from "bun";
 import postgres from "postgres";
 
 import { backupDatabase } from "./backup-db";
@@ -67,18 +66,7 @@ export async function clearHistory(
 	});
 }
 
-export async function clearAuditCache() {
-	if (!process.env.REDIS_URL) return;
-	const redis = new RedisClient(process.env.REDIS_URL, { connectionTimeout: 5000, autoReconnect: false });
-	try {
-		await redis.del("spider-viewer:audit", "spider-viewer:audit:backdated");
-	} finally {
-		redis.close();
-	}
-}
-
 if (import.meta.main) {
-	let committed = false;
 	let sql: ReturnType<typeof postgres> | undefined;
 	try {
 		const args = process.argv.slice(2);
@@ -91,14 +79,10 @@ if (import.meta.main) {
 		const result = await clearHistory(sql, args.includes("--execute"), backupDatabase, {
 			resetWorkState: args.includes("--reset-work-state"),
 		});
-		committed = result.execute;
 		process.stdout.write(`${JSON.stringify(result)}\n`);
-		if (committed) await clearAuditCache();
 	} catch {
 		process.stderr.write(
-			committed
-				? "Data cleanup committed, but Redis cleanup failed. Retry Redis cleanup with bun run db:clear-audit-cache."
-				: "No reset was committed. Check DATABASE_URL, lock conflicts, pg_dump and S3 configuration. Usage: bun run db:clear-history [--reset-work-state] [--execute --maintenance-confirmed]\n"
+			"No reset was committed. Check DATABASE_URL, lock conflicts, pg_dump and S3 configuration. Usage: bun run db:clear-history [--reset-work-state] [--execute --maintenance-confirmed]\n"
 		);
 		process.exitCode = 1;
 	} finally {

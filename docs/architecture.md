@@ -12,7 +12,7 @@
 | `src/hooks/`                                                        | Сетевой статус, состояние доски, камера, OCR                                                 |
 | `src/components/ui/`, `layout/`, `src/styles.css`                   | UI-примитивы, оболочка, темы                                                                 |
 | `src/lib/db/`, `drizzle/`                                           | PostgreSQL/Drizzle, схема и SQL-миграции                                                     |
-| `src/lib/redis.ts`, `logger.ts`                                     | Redis и серверное логирование                                                                |
+| `src/lib/logger.ts`                                                 | Серверное логирование                                                                        |
 | `public/sw.js`, `manifest.webmanifest`                              | Офлайн-перехват GET и приложение; assets OCR в `public/vision/` подготавливает скрипт        |
 | `scripts/`, Dockerfile, Railway config                              | Сборка, запуск, health/readiness, подготовка, эксплуатация                                   |
 | `test/`, `*.test.*`                                                 | Bun-тесты; happy-dom preload, часть auth-тестов требует отдельную PostgreSQL                 |
@@ -25,12 +25,12 @@
 1. Маршрут → createServerFn в `functions.ts` → guard (где подключен) → запросы/мутации → PostgreSQL → сериализованные view → UI. Проверка маршрута не заменяет guard серверной функции.
 2. Workbook → FormData/валидация файла → Xlsx/parser → нормализация ключей → транзакция генеральных кабелей/снимка/агрегатов → dashboard.
 3. Kanban → серверная проверка роли/этапа → изменение списка/позиций → task_events/notifications → router.invalidate. Некоторые эффекты выполняются вне основной транзакции.
-4. Карта → draft прогресса → history.server → cable_progress/cables/audit в транзакции → Redis (таймаут 1.5 с) → обновление UI.
+4. Карта → draft прогресса → history.server → cable_progress/cables/audit в транзакции → обновление UI.
 5. Монтаж → useInstallationBoard → online save с baseRevision либо IndexedDB outbox → submit offline → pending → apply group. Полная доска перечитывается каждые 15 секунд.
 6. Фото → IndexedDB → Tesseract worker/canvas → кандидаты KKS → подтверждение → та же офлайн-очередь.
 7. Service Worker перехватывает GET: fetch сети → общий Cache Storage → fallback из кэша при сетевой ошибке.
 
-Границы доверия: cookies/JWT проверяются с актуальным пользователем БД; все входы клиента и workbook недоверенные. PostgreSQL и браузерные хранилища имеют разные сроки жизни и область авторства; повтор/гонка/смена аккаунта требуют явной обработки. Redis не должен препятствовать фиксации PostgreSQL. Схема и доступность реальных сервисов не подтверждены интеграционным прогоном.
+Границы доверия: cookies/JWT проверяются с актуальным пользователем БД; все входы клиента и workbook недоверенные. PostgreSQL и браузерные хранилища имеют разные сроки жизни и область авторства; повтор/гонка/смена аккаунта требуют явной обработки. Схема и доступность реальных сервисов не подтверждены интеграционным прогоном.
 
 ## Изменения после аудита
 

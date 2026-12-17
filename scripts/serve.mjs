@@ -1,7 +1,6 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { RedisClient } from "bun";
 import postgres from "postgres";
 
 import { logger } from "./logger.mjs";
@@ -9,7 +8,6 @@ import { logger } from "./logger.mjs";
 const port = Number.parseInt(process.env.PORT ?? "3000", 10);
 const host = process.env.HOST ?? "127.0.0.1";
 const shutdownTimeoutMs = Number.parseInt(process.env.SHUTDOWN_TIMEOUT_MS ?? "30000", 10);
-const healthcheckRedisRequired = process.env.HEALTHCHECK_REDIS_REQUIRED === "true";
 const releaseId = process.env.RELEASE_ID ?? "dev";
 const serverLogger = logger.child({ module: "http-server", releaseId });
 
@@ -33,17 +31,6 @@ async function runReadinessChecks() {
 		await sql`select 1`;
 	} finally {
 		await sql.end({ timeout: 1 });
-	}
-
-	if (process.env.REDIS_URL) {
-		const redis = new RedisClient(process.env.REDIS_URL, { connectionTimeout: 5000, autoReconnect: false });
-		try {
-			await redis.ping();
-		} finally {
-			redis.close();
-		}
-	} else if (healthcheckRedisRequired) {
-		throw new Error("REDIS_URL is not configured.");
 	}
 }
 
