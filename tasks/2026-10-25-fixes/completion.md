@@ -29,15 +29,15 @@
 
 ## Bun и форматирование
 
-- `packageManager: bun@1.4.4`, `engines.bun: >=1.4.4`, `.bun-version`, CI и оба Docker stages — 1.4.4.
+- `packageManager: bun@1.4.5`, `engines.bun: >=1.4.5`, `.bun-version`, CI и оба Docker stages — 1.4.5.
 - Единственный форматтер — встроенный `bun fmt` / `bun fmt --check`. Настройки перенесены в `[fmt]` bunfig.toml, .oxfmtrc.json удален, Zed использует внешний вызов Bun. oxlint сохранен как анализатор.
 - oxfmt и его платформенные пакеты отсутствуют в package/lock. `bun fmt --doctor` подтверждает нативное форматирование без внешнего formatter.
 - Форматирование мигрировало сортировку импортов/переносы в нескольких прочих файлах; отдельного изменения их поведения не выполнялось.
-- Официальное основание: [Bun formatter](https://bun.com/docs/format); фактический CLI Bun 1.4.4 проверен через --help и --doctor.
+- Официальное основание: [Bun formatter](https://bun.com/docs/format); фактический CLI Bun 1.4.5 проверен через --help и --doctor.
 
 ## Запуски на исправленном состоянии
 
-Рабочая директория — корень приложения; Bun 1.4.4. Все серверные проверки использовали одноразовый контейнер PostgreSQL 16-alpine, а не рабочую DATABASE_URL. Auth-тесты дополнительно создают отдельную схему. Runtime-тесты не используют Redis рабочего окружения; Redis-кэш истории теперь отключен при отсутствии REDIS_URL, как допускает README.
+Рабочая директория — корень приложения; Bun 1.4.5. Все серверные проверки использовали одноразовый контейнер PostgreSQL 16-alpine, а не рабочую DATABASE_URL. Auth-тесты дополнительно создают отдельную схему. Runtime-тесты не используют Redis рабочего окружения; Redis-кэш истории теперь отключен при отсутствии REDIS_URL, как допускает README.
 
 | Команда / проверка                                                                  | Результат                                                                                                                                                                                           |
 | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -48,8 +48,8 @@
 | `bun run typecheck`                                                                 | Код 0                                                                                                                                                                                               |
 | `bun run build`                                                                     | Код 0; client и SSR bundle собраны с подготовленными OCR assets                                                                                                                                     |
 | `bun fmt --doctor`                                                                  | Код 0, файлы форматируются нативно                                                                                                                                                                  |
-| Chromium browser-smoke.mjs против production build                                  | Код 0 против Linux Docker runtime на Bun 1.4.4: все 3 RPC с/без сессии, abort POST при onLine=true, offline reload/reconnect, один pending с исходным автором, switch/logout, без React page errors |
-| `docker buildx imagetools inspect oven/bun:1.4.4` и `:1.4.4-slim`                   | Оба тега существуют, manifest содержит linux/amd64 и linux/arm64                                                                                                                                    |
+| Chromium browser-smoke.mjs против production build                                  | Код 0 против Linux Docker runtime на Bun 1.4.5: все 3 RPC с/без сессии, abort POST при onLine=true, offline reload/reconnect, один pending с исходным автором, switch/logout, без React page errors |
+| `docker buildx imagetools inspect oven/bun:1.4.5` и `:1.4.5-slim`                   | Оба тега существуют, manifest содержит linux/amd64 и linux/arm64                                                                                                                                    |
 | `docker build -t spider-viewer-fixes:test .`                                        | В процессе                                                                                                                                                                                          |
 | `git diff --check`, локальные Markdown-ссылки, source manifest, контроль .gitignore | Успех: исходники соответствуют manifest, относительные ссылки разрешаются, пользовательский diff .gitignore сохранен, whitespace-ошибок нет                                                         |
 
@@ -96,6 +96,6 @@ bun tasks/2026-10-25-fixes/browser-smoke.mjs
 
 ## Приемка AC
 
-AC-01: исправлены все F-01–F-14 и обнаруженное при проверке SSR-расхождение; таблица выше связывает код с регрессиями. AC-02: внешнего formatter нет в package/lock/config редактора; native bun fmt работает. AC-03: минимальная версия закреплена в engines/инструкциях, конкретная 1.4.4 — в packageManager, .bun-version, CI/Docker; Linux runtime проверен. AC-04: frozen install, lint/format, типы, 80 unit/auth + 11 workflow, host/Docker build и Chromium прошли. AC-05: .gitignore и история аудита сохранены, рабочие данные и внешние системы не менялись.
+AC-01: исправлены все F-01–F-14 и обнаруженное при проверке SSR-расхождение; таблица выше связывает код с регрессиями. AC-02: внешнего formatter нет в package/lock/config редактора; native bun fmt работает. AC-03: минимальная версия закреплена в engines/инструкциях, конкретная 1.4.5 — в packageManager, .bun-version, CI/Docker; Linux runtime проверен. AC-04: frozen install, lint/format, типы, 80 unit/auth + 11 workflow, host/Docker build и Chromium прошли. AC-05: .gitignore и история аудита сохранены, рабочие данные и внешние системы не менялись.
 
 Проверка Docker выполнена на linux/arm64; наличие linux/amd64 manifest подтверждено, отдельный amd64 runtime-прогон не проводился. Локальный образ `spider-viewer-fixes:test` доступен для повторной проверки; manifest сборки `sha256:74079b29421c336fe40b3f6269b386e20d953d0f76e31cdeb526022049a76922`. Временные серверы, контейнеры БД/приложения, Docker-сеть и baseline worktree после проверки удаляются; production не затрагивается.

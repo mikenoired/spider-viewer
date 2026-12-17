@@ -4,7 +4,7 @@
 
 Работа с coding-агентом организована через [AGENTS.md](AGENTS.md) и протокол [Swiss Clock](docs/swiss-clock.md). Контекст приложения: [цели](docs/project.md), [предметная область](docs/domain.md), [архитектура](docs/architecture.md), [проверки](docs/verification.md). Результаты задач сохраняются в [tasks/](tasks/README.md).
 
-Требуется **Bun >=1.4.4**. Форматирование выполняется только встроенным `bun fmt`: `bun run format`, проверка — `bun run format:check`. Настройки — в `bunfig.toml`.
+Требуется **Bun >=1.4.5**. Форматирование выполняется только встроенным `bun fmt`: `bun run format`, проверка — `bun run format:check`. Настройки — в `bunfig.toml`.
 
 ## Режим разработки
 

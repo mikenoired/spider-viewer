@@ -2,7 +2,7 @@
 	"name": "spider-viewer",
 	"private": true,
 	"type": "module",
-	"packageManager": "bun@1.4.4",
+	"packageManager": "bun@1.4.5",
 	"scripts": {
 		"prepare:ocr-assets": "node ./scripts/prepare-ocr-assets.mjs",
 		"dev": "bun run prepare:ocr-assets && vite dev --port 3000",
@@ -94,6 +94,6 @@
 		"onnxruntime-web": "1.24.3"
 	},
 	"engines": {
-		"bun": ">=1.4.4"
+		"bun": ">=1.4.5"
 	}
 }
