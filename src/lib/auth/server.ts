@@ -592,7 +592,7 @@ export async function updateManagedUserLogin(input: UpdateManagedUserLoginInput,
 		if (!changed.length) throw new Error("Пользователь не найден.");
 	} catch (error) {
 		const cause = error instanceof Error && "cause" in error ? error.cause : error;
-		if (cause && typeof cause === "object" && "code" in cause && cause.code === "23505")
+		if (cause && typeof cause === "object" && "errno" in cause && cause.errno === "23505")
 			throw new Error("Пользователь с таким логином уже существует.");
 		throw error;
 	}

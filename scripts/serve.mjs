@@ -1,7 +1,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import postgres from "postgres";
+import { SQL } from "bun";
 
 import { logger } from "./logger.mjs";
 
@@ -20,17 +20,17 @@ async function runReadinessChecks() {
 		throw new Error("DATABASE_URL is not configured.");
 	}
 
-	const sql = postgres(process.env.DATABASE_URL, {
+	const sql = new SQL(process.env.DATABASE_URL, {
 		max: 1,
 		prepare: false,
-		idle_timeout: 1,
-		connect_timeout: 5,
+		idleTimeout: 1,
+		connectionTimeout: 5,
 	});
 
 	try {
 		await sql`select 1`;
 	} finally {
-		await sql.end({ timeout: 1 });
+		await sql.close({ timeout: 1 });
 	}
 }
 

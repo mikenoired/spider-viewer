@@ -1,9 +1,9 @@
-import postgres from "postgres";
+import { SQL } from "bun";
 
 import { backupDatabase } from "./backup-db";
 
 export async function clearHistory(
-	sql: ReturnType<typeof postgres>,
+	sql: SQL,
 	execute: boolean,
 	backup = backupDatabase,
 	options: { resetWorkState?: boolean } = {}
@@ -37,7 +37,7 @@ export async function clearHistory(
 				)[0]
 			: undefined;
 		if (!execute) return { execute: false, counts, workState };
-		const [{ snapshot }] = await tx`select pg_export_snapshot() as snapshot`;
+		const [{ snapshot }] = await tx<{ snapshot: string }[]>`select pg_export_snapshot() as snapshot`;
 		const savedBackup = await backup(snapshot);
 		await tx`delete from notifications where remark_id in (select id from remarks where target_type in ('room_change', 'cable_change'))`;
 		await tx`delete from remark_cable_items where remark_id in (select id from remarks where target_type in ('room_change', 'cable_change'))`;
@@ -67,7 +67,7 @@ export async function clearHistory(
 }
 
 if (import.meta.main) {
-	let sql: ReturnType<typeof postgres> | undefined;
+	let sql: SQL | undefined;
 	try {
 		const args = process.argv.slice(2);
 		if (args.some((arg) => !["--execute", "--maintenance-confirmed", "--reset-work-state"].includes(arg)))
@@ -75,7 +75,7 @@ if (import.meta.main) {
 		if (args.includes("--execute") && !args.includes("--maintenance-confirmed"))
 			throw new Error("Stop application writers before executing history cleanup.");
 		if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required.");
-		sql = postgres(process.env.DATABASE_URL, { max: 1, prepare: false, connect_timeout: 15 });
+		sql = new SQL(process.env.DATABASE_URL, { max: 1, prepare: false, connectionTimeout: 15 });
 		const result = await clearHistory(sql, args.includes("--execute"), backupDatabase, {
 			resetWorkState: args.includes("--reset-work-state"),
 		});
@@ -86,6 +86,6 @@ if (import.meta.main) {
 		);
 		process.exitCode = 1;
 	} finally {
-		await sql?.end();
+		await sql?.close();
 	}
 }

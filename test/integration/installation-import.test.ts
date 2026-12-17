@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { randomUUID } from "node:crypto";
 
+import { SQL } from "bun";
 import { asc, eq, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { drizzle } from "drizzle-orm/bun-sql";
 import * as Xlsx from "xlsx";
 
 import type { AuthSession } from "@/lib/auth/shared";
@@ -31,7 +31,7 @@ function workbookFile(name: string, rows: string[][]) {
 }
 
 describe.skipIf(!testUrl)("installation workbook intake with PostgreSQL", () => {
-	let client: ReturnType<typeof postgres>;
+	let client: SQL;
 	let db: ReturnType<typeof drizzle<typeof schema>>;
 	let archive: ReturnType<typeof spyOn<typeof uploads, "archiveUpload">>;
 	const editor: AuthSession = {
@@ -45,7 +45,7 @@ describe.skipIf(!testUrl)("installation workbook intake with PostgreSQL", () => 
 		if (!testUrl || testUrl === process.env.DATABASE_URL || !/test/i.test(new URL(testUrl).pathname))
 			throw new Error("Use a separate disposable test database.");
 
-		client = postgres(testUrl, { prepare: false, onnotice: () => undefined });
+		client = new SQL(testUrl, { prepare: false });
 		db = drizzle(client, { schema });
 		globalThis.__spiderViewerDb__ = db;
 		archive = spyOn(uploads, "archiveUpload").mockResolvedValue(null);
@@ -56,7 +56,7 @@ describe.skipIf(!testUrl)("installation workbook intake with PostgreSQL", () => 
 	afterAll(async () => {
 		archive?.mockRestore();
 		globalThis.__spiderViewerDb__ = undefined;
-		await client?.end();
+		await client?.close();
 	});
 
 	it("applies both supplemental workbooks on first import and keeps the snapshot on bad input", async () => {

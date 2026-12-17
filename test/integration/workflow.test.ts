@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { randomUUID } from "node:crypto";
 
+import { SQL } from "bun";
 import { eq, sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { drizzle } from "drizzle-orm/bun-sql";
 import * as Xlsx from "xlsx";
 
 import type { AuthSession } from "@/lib/auth/shared";
@@ -26,7 +26,7 @@ import { getActiveInstallationBoardData } from "@/lib/installation/queries.serve
 
 const testUrl = process.env.APP_TEST_DATABASE_URL;
 describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
-	let client: ReturnType<typeof postgres>;
+	let client: SQL;
 	let db: ReturnType<typeof drizzle<typeof schema>>;
 	const master: AuthSession = { id: randomUUID(), login: "master", role: "super-admin", department: "tai" };
 	const skm: AuthSession = { id: randomUUID(), login: "skm", role: "user", department: "skm" };
@@ -43,7 +43,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 		if (!testUrl || testUrl === process.env.DATABASE_URL || !/test/i.test(new URL(testUrl).pathname)) {
 			throw new Error("APP_TEST_DATABASE_URL must name a separate disposable test database.");
 		}
-		client = postgres(testUrl, { prepare: false, max: 4, onnotice: () => undefined });
+		client = new SQL(testUrl, { prepare: false, max: 4 });
 		db = drizzle(client, {
 			schema,
 			logger: {
@@ -62,7 +62,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 	});
 	afterAll(async () => {
 		globalThis.__spiderViewerDb__ = undefined;
-		if (client) await client.end();
+		await client?.close();
 	});
 
 	async function list(status: "formed" | "adjustment" = "formed") {
@@ -114,7 +114,7 @@ describe.skipIf(!testUrl)("workflow regressions with real PostgreSQL", () => {
 			unlock = resolve;
 		});
 		const barrier = client.begin(async (tx) => {
-			await tx.unsafe(`lock table "${table}" in share mode`);
+			await tx`lock table ${tx(table)} in share mode`;
 			acquired();
 			await release;
 		});

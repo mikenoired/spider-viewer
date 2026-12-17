@@ -1,33 +1,6 @@
 #!/usr/bin/env bun
 
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-
-import postgres from "postgres";
-
-function loadLocalEnvFile(filePath = ".env") {
-	if (!existsSync(filePath)) return;
-
-	const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
-
-	for (const line of lines) {
-		const trimmedLine = line.trim();
-
-		if (!trimmedLine || trimmedLine.startsWith("#")) continue;
-
-		const match = /^(?:export\s+)?([\w.-]+)\s*=\s*(.*)$/.exec(trimmedLine);
-
-		if (!match) continue;
-
-		const [, key, rawValue] = match;
-
-		if (process.env[key] !== undefined) continue;
-
-		process.env[key] = rawValue.replace(/^(['"])(.*)\1$/, "$2");
-	}
-}
-
-loadLocalEnvFile();
+import { SQL } from "bun";
 
 const requiredEnvironmentVariables = ["DATABASE_URL", "AUTH_SUPERUSERS_JSON"];
 
@@ -999,23 +972,12 @@ function assertRequiredEnvironment() {
 	JSON.parse(superusersJson);
 }
 
-function runCommand(command, args) {
-	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, {
-			stdio: "inherit",
-			shell: false,
-		});
-
-		child.on("error", reject);
-		child.on("exit", (code, signal) => {
-			if (code === 0) {
-				resolve();
-				return;
-			}
-
-			reject(new Error(`${command} ${args.join(" ")} failed with ${signal ?? `exit code ${code}`}.`));
-		});
-	});
+async function runCommand(command, args) {
+	const child = Bun.spawn([command, ...args], { stdio: ["inherit", "inherit", "inherit"] });
+	const code = await child.exited;
+	if (code !== 0) {
+		throw new Error(`${command} ${args.join(" ")} failed with ${child.signalCode ?? `exit code ${code}`}.`);
+	}
 }
 
 function quoteLiteral(value) {
@@ -1067,8 +1029,7 @@ async function runStatements(sql, statements) {
 }
 
 async function syncDatabaseSchema() {
-	const sql = postgres(getRequiredEnvironmentVariable("DATABASE_URL"), {
-		onnotice: () => {},
+	const sql = new SQL(getRequiredEnvironmentVariable("DATABASE_URL"), {
 		prepare: false,
 	});
 
@@ -1098,7 +1059,7 @@ async function syncDatabaseSchema() {
 			await runStatements(transaction, foreignKeyDefinitions.map(createForeignKeyStatement));
 		});
 	} finally {
-		await sql.end();
+		await sql.close();
 	}
 }
 

@@ -4,8 +4,8 @@ import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { SQL } from "bun";
+import { drizzle } from "drizzle-orm/bun-sql";
 
 import { backupDatabase, pruneBackups } from "../../scripts/backup-db";
 import { clearHistory } from "../../scripts/clear-history";
@@ -16,7 +16,7 @@ import { archiveUpload } from "../../src/lib/uploads.server";
 
 const url = process.env.STORAGE_TEST_DATABASE_URL;
 describe.skipIf(!url)("storage and history maintenance on disposable PostgreSQL", () => {
-	let db: ReturnType<typeof postgres>;
+	let db: SQL;
 	const userId = randomUUID(),
 		cableId = randomUUID(),
 		listId = randomUUID(),
@@ -27,7 +27,7 @@ describe.skipIf(!url)("storage and history maintenance on disposable PostgreSQL"
 			throw new Error("Separate test database required");
 		if (process.env.STORAGE_TEST_S3 && process.env.S3_BACKUP_PREFIX !== "backups/storage-test/")
 			throw new Error("S3 tests require isolated backups/storage-test/ prefix.");
-		db = postgres(url, { max: 4, prepare: false, onnotice: () => {} });
+		db = new SQL(url, { max: 4, prepare: false });
 		await db`truncate users cascade`;
 		await db`insert into users(id,login,password_hash) values (${userId},'storage-test','unused')`;
 		await db`insert into cables(id,external_key,cable_label,progress) values (${cableId},'storage-test','Test',75)`;
@@ -44,7 +44,7 @@ describe.skipIf(!url)("storage and history maintenance on disposable PostgreSQL"
 	});
 	afterAll(async () => {
 		globalThis.__spiderViewerDb__ = undefined;
-		await db?.end();
+		await db?.close();
 	});
 	it("preview and failed backup preserve data; successful cleanup preserves live state and is repeatable", async () => {
 		const preview = await clearHistory(db, false);
@@ -200,12 +200,8 @@ describe.skipIf(!url)("storage and history maintenance on disposable PostgreSQL"
 			)
 		).rejects.toThrow("backup offline");
 		expect((await getActiveDashboardData()).snapshot?.averageProgress).toBe(75);
-		await db.unsafe(
-			"create function work_reset_fail() returns trigger language plpgsql as $$ begin raise exception 'injected reset failure'; end $$"
-		);
-		await db.unsafe(
-			"create trigger work_reset_fail before update on cables for each statement execute function work_reset_fail()"
-		);
+		await db`create function work_reset_fail() returns trigger language plpgsql as $$ begin raise exception 'injected reset failure'; end $$`;
+		await db`create trigger work_reset_fail before update on cables for each statement execute function work_reset_fail()`;
 		try {
 			await expect(clearHistory(db, true, backup, { resetWorkState: true })).rejects.toThrow(
 				"injected reset failure"
@@ -214,8 +210,8 @@ describe.skipIf(!url)("storage and history maintenance on disposable PostgreSQL"
 			expect((await getActiveDashboardData()).snapshot?.averageProgress).toBe(75);
 			expect((await db`select count(*)::int as n from installation_pending_changes`)[0].n).toBe(1);
 		} finally {
-			await db.unsafe("drop trigger work_reset_fail on cables");
-			await db.unsafe("drop function work_reset_fail()");
+			await db`drop trigger work_reset_fail on cables`;
+			await db`drop function work_reset_fail()`;
 		}
 		await clearHistory(db, true, backup, { resetWorkState: true });
 		const page = await getActiveDashboardData();

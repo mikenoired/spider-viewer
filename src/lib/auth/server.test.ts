@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { SQL } from "bun";
 import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
+import { drizzle } from "drizzle-orm/bun-sql";
 import { SignJWT } from "jose";
-import postgres from "postgres";
 
 import type { AuthSession } from "./shared";
 
@@ -16,10 +16,11 @@ mock.module("@tanstack/react-start/server", () => ({
 	setCookie: (name: string, value: string) => cookies.set(name, value),
 	deleteCookie: (name: string) => cookies.delete(name),
 }));
-let db: ReturnType<typeof drizzle>;
+let db: ReturnType<typeof drizzle<typeof schema>>;
 mock.module("@/lib/db", () => ({ getDb: () => db }));
 
-const { users } = await import("@/lib/db/schema");
+const schema = await import("@/lib/db/schema");
+const { users } = schema;
 const { hashPassword, verifyPassword } = await import("./password");
 const { AUTH_COOKIE_NAME } = await import("./shared");
 const { requireRole } = await import("./guards");
@@ -41,7 +42,7 @@ const {
 const testUrl = process.env.AUTH_TEST_DATABASE_URL;
 const originalJwtSecret = process.env.JWT_SECRET;
 describe.skipIf(!testUrl)("account management with PostgreSQL", () => {
-	let client: ReturnType<typeof postgres>;
+	let client: SQL;
 	const schemaName = `auth_test_${randomUUID().replaceAll("-", "")}`;
 	const master: AuthSession = { id: randomUUID(), login: "master", role: "super-admin", department: "tai" };
 	const worker: AuthSession = { id: randomUUID(), login: "worker", role: "user", department: "skm" };
@@ -52,10 +53,10 @@ describe.skipIf(!testUrl)("account management with PostgreSQL", () => {
 
 	beforeAll(async () => {
 		process.env.JWT_SECRET = "isolated-auth-integration-test-secret";
-		client = postgres(testUrl!, { max: 1, prepare: false });
-		await client.unsafe(`create schema ${schemaName}`);
-		await client.unsafe(`set search_path to ${schemaName}`);
-		await client.unsafe(`
+		client = new SQL(testUrl!, { max: 1, prepare: false });
+		await client`create schema ${client(schemaName)}`;
+		await client`set search_path to ${client(schemaName)}`;
+		await client`
    create type user_role as enum ('user', 'admin', 'super-admin');
    create type user_status as enum ('pending', 'active', 'rejected');
    create type user_department as enum ('tai', 'skm', 'commissioning', 'curator');
@@ -66,23 +67,23 @@ describe.skipIf(!testUrl)("account management with PostgreSQL", () => {
     reviewed_at timestamptz, created_at timestamptz not null default now(), updated_at timestamptz not null default now()
    );
    create table task_comments (id uuid primary key, created_by_user_id uuid not null references users(id) on delete restrict, content text not null);
-  `);
+  `.simple();
 		for (const file of ["0003_dark_joshua_kane.sql", "0006_account_action_logs.sql"]) {
 			const migration = readFileSync(resolve("drizzle", file), "utf8");
 			for (const statement of migration.split("--> statement-breakpoint")) await client.unsafe(statement);
 		}
-		db = drizzle(client);
+		db = drizzle(client, { schema });
 		initialHash = await hashPassword(oldPassword);
 	});
 	beforeEach(async () => {
 		cookies.clear();
-		await client.unsafe("truncate task_comments, account_action_logs, users cascade");
+		await client`truncate task_comments, account_action_logs, users cascade`;
 		await db.insert(users).values([master, worker].map((user) => ({ ...user, passwordHash: initialHash })));
 	});
 	afterAll(async () => {
 		if (client) {
-			await client.unsafe(`drop schema if exists ${schemaName} cascade`);
-			await client.end();
+			await client`drop schema if exists ${client(schemaName)} cascade`;
+			await client.close();
 		}
 		if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
 		else process.env.JWT_SECRET = originalJwtSecret;

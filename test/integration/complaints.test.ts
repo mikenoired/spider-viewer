@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { randomUUID } from "node:crypto";
 
+import { SQL } from "bun";
 import { eq, inArray } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { drizzle } from "drizzle-orm/bun-sql";
 
 import type { AuthSession } from "@/lib/auth/shared";
 import {
@@ -19,7 +19,7 @@ import * as schema from "@/lib/db/schema";
 
 const testUrl = process.env.APP_TEST_DATABASE_URL;
 describe.skipIf(!testUrl)("complaints with disposable PostgreSQL", () => {
-	let client: ReturnType<typeof postgres>;
+	let client: SQL;
 	let db: ReturnType<typeof drizzle<typeof schema>>;
 	const author: AuthSession = {
 		id: randomUUID(),
@@ -45,7 +45,7 @@ describe.skipIf(!testUrl)("complaints with disposable PostgreSQL", () => {
 		if (!testUrl || testUrl === process.env.DATABASE_URL || !/test/i.test(new URL(testUrl).pathname)) {
 			throw new Error("APP_TEST_DATABASE_URL must name a separate disposable test database.");
 		}
-		client = postgres(testUrl, { prepare: false });
+		client = new SQL(testUrl, { prepare: false });
 		db = drizzle(client, { schema });
 		globalThis.__spiderViewerDb__ = db;
 		await db.insert(schema.users).values(actors.map((actor) => ({ ...actor, passwordHash: "unused" })));
@@ -61,7 +61,7 @@ describe.skipIf(!testUrl)("complaints with disposable PostgreSQL", () => {
 			);
 		}
 		globalThis.__spiderViewerDb__ = undefined;
-		if (client) await client.end();
+		await client?.close();
 	});
 
 	it("stores photos atomically, records the first viewer, and changes status", async () => {

@@ -1,11 +1,11 @@
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { SQL } from "bun";
+import { type BunSQLDatabase, drizzle } from "drizzle-orm/bun-sql";
 
 import * as schema from "./schema";
 
 declare global {
-	var __spiderViewerSql__: ReturnType<typeof postgres> | undefined;
-	var __spiderViewerDb__: ReturnType<typeof drizzle<typeof schema>> | undefined;
+	var __spiderViewerSql__: SQL | undefined;
+	var __spiderViewerDb__: BunSQLDatabase<typeof schema> | undefined;
 }
 
 function getDatabaseUrl() {
@@ -20,7 +20,7 @@ function getDatabaseUrl() {
 
 function getSqlClient() {
 	if (!globalThis.__spiderViewerSql__) {
-		globalThis.__spiderViewerSql__ = postgres(getDatabaseUrl(), {
+		globalThis.__spiderViewerSql__ = new SQL(getDatabaseUrl(), {
 			prepare: false,
 		});
 	}
@@ -40,7 +40,7 @@ export function getDb() {
 
 export async function closeDbConnection() {
 	if (globalThis.__spiderViewerSql__) {
-		await globalThis.__spiderViewerSql__.end();
+		await globalThis.__spiderViewerSql__.close();
 		globalThis.__spiderViewerSql__ = undefined;
 		globalThis.__spiderViewerDb__ = undefined;
 	}
