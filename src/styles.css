@@ -214,6 +214,7 @@
 /* Common translucent surfaces. Keep content, forms and tables on the theme's solid background. */
 :root {
   --glass-base: color-mix(in srgb, var(--card) 86%, transparent);
+  --glass-filter: saturate(125%) blur(10px);
   --glass-glint: rgb(255 255 255 / .75);
   --glass-edge: rgb(87 122 163 / .15);
   --glass-haze: rgb(90 160 238 / .13);
@@ -223,6 +224,15 @@
   --glass-glint: rgb(255 255 255 / .11);
   --glass-edge: rgb(181 218 255 / .16);
   --glass-haze: rgb(64 140 218 / .105);
+}
+/* Filter the panel itself, never the entire workspace behind the modal. */
+:is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"],
+    [data-slot="sheet-overlay"], [data-slot="drawer-overlay"]) {
+  backdrop-filter: none;
+}
+@media (update: slow), (prefers-reduced-motion: reduce) {
+  :root { --glass-filter: none; }
+  :root, .dark { --glass-base: var(--card); }
 }
 @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
   body, [data-slot="sidebar-inset"] {
@@ -240,13 +250,18 @@
       [data-slot="dialog-content"],[data-slot="sheet-content"],[data-slot="alert-dialog-content"],
       [data-slot="dropdown-menu-content"],[data-slot="popover-content"],[data-slot="select-content"],
       [data-slot="drawer-content"],[data-slot="context-menu-content"],[data-slot="dropdown-menu-sub-content"],
-      [data-slot="tabs-list"][data-variant="default"],[data-sonner-toast]) {
+      [data-sonner-toast]) {
       background: linear-gradient(140deg, var(--glass-haze), transparent 58%), var(--glass-base);
       border-color: var(--glass-edge);
-      backdrop-filter: saturate(155%) blur(22px);
+      backdrop-filter: var(--glass-filter);
       box-shadow: inset 0 1px var(--glass-glint), 0 8px 26px #0f2c4d0c;
     }
   }
+  [data-slot="tooltip-content"] {
+    background-image: linear-gradient(140deg, var(--glass-haze), transparent 58%);
+    box-shadow: inset 0 1px var(--glass-edge), 0 4px 12px #0f2c4d1a;
+  }
+  [data-slot="tabs-list"][data-variant="default"],
   [data-slot="sidebar-menu-button"][data-active=true],
   [data-slot="tabs-trigger"][data-state="active"],
   [data-slot="button"][data-variant="outline"] {

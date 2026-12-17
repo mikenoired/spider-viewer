@@ -133,7 +133,11 @@ function useMapDimensions(snapshot: DashboardData["snapshot"], levelCount: numbe
 	return { viewportRef, contentMeasureRef, contentSize, viewportSize };
 }
 
-export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: number) {
+export function useMapViewport(
+	snapshot: DashboardData["snapshot"],
+	levelCount: number,
+	activeLevel?: string
+) {
 	const dragStateRef = useRef<DragState | null>(null);
 	const offsetRef = useRef({ x: 0, y: 0 });
 	const zoomRef = useRef(1);
@@ -508,6 +512,25 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 			return next;
 		});
 	}, [clampOffset, contentSize.height, viewportSize.height, viewportSize.width]);
+
+	// Match the floor selected in the shared inspector without overriding subsequent manual panning.
+	useEffect(() => {
+		if (!activeLevel || !contentSize.height || !viewportSize.height) return;
+		const frame = requestAnimationFrame(() => {
+			const content = contentMeasureRef.current;
+			const band = Array.from(content?.querySelectorAll<HTMLElement>("[data-level]") ?? []).find(
+				(el) => el.dataset.level === activeLevel
+			);
+			if (!band || !content) return;
+			const rect = band.getBoundingClientRect();
+			const top = rect.top - content.getBoundingClientRect().top;
+			cancelInertia();
+			setOffset((current) =>
+				clampOffset(current.x, (viewportSize.height - rect.height) / 2 - top, zoomRef.current)
+			);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [activeLevel, cancelInertia, clampOffset, contentSize.height, viewportSize.height]);
 
 	const handleViewportPointerDown = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>) => {
