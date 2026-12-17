@@ -23,4 +23,5 @@ ignorePatterns = [
 	"**/build",
 	"**/coverage",
 	"**/public/vision",
+	"**/vendor/paddleocr-0.4.2/**",
 ]
