@@ -2,21 +2,28 @@
 
 import { useRouter } from "@tanstack/react-router";
 import {
+	ArrowRightIcon,
 	BellIcon,
 	ChevronDownIcon,
-	ClipboardListIcon,
 	Flame,
 	LoaderCircleIcon,
 	MessageSquarePlusIcon,
+	NetworkIcon,
 	UserIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogHeader,
+	DialogTitle,
+	DialogTrigger,
+} from "@/components/ui/dialog";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -42,6 +49,7 @@ import {
 	type PriorityListKanbanStatus,
 	type PriorityRoomListView,
 	taskPriorities,
+	type ZoneConnectionView,
 } from "@/lib/cable-map/shared";
 import { cn } from "@/lib/utils";
 
@@ -733,17 +741,158 @@ function CableGroups({
 	);
 }
 
+function ZoneConnections({ connections }: { connections: ZoneConnectionView[] }) {
+	return (
+		<Dialog>
+			<DialogTrigger asChild>
+				<Button variant="outline" size="icon" aria-label="Связи между зонами" title="Связи между зонами">
+					<NetworkIcon aria-hidden="true" />
+				</Button>
+			</DialogTrigger>
+			<DialogContent className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto sm:max-w-xl">
+				<DialogHeader className="pr-8">
+					<DialogTitle>Связи между зонами</DialogTitle>
+					<DialogDescription>Направление связей и количество кабелей</DialogDescription>
+				</DialogHeader>
+				{connections.length === 0 ? (
+					<p className="text-muted-foreground">Связей между зонами нет.</p>
+				) : (
+					<ul className="min-w-0 divide-y overflow-x-auto">
+						{connections.map(({ fromZone, toZone, cableCount }) => (
+							<li key={JSON.stringify([fromZone, toZone])} className="flex min-w-max items-center gap-2 py-2">
+								<Badge variant="secondary">{fromZone}</Badge>
+								<ArrowRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+								<span className="sr-only"> → </span>
+								<Badge variant="outline">{toZone || "Зона не указана"}</Badge>
+								<span className="ml-auto pl-2 text-muted-foreground tabular-nums">
+									{cableCount.toLocaleString("ru-RU")} каб.
+								</span>
+							</li>
+						))}
+					</ul>
+				)}
+			</DialogContent>
+		</Dialog>
+	);
+}
+
+export function KanbanHeader({
+	connections,
+	lists,
+	onSelectList,
+}: {
+	connections?: ZoneConnectionView[];
+	lists: PriorityRoomListView[];
+	onSelectList: (list: PriorityRoomListView) => void;
+}) {
+	const [notifications, setNotifications] = useState<Awaited<ReturnType<typeof getMyNotifications>>>([]);
+	useEffect(() => {
+		void getMyNotifications()
+			.then(setNotifications)
+			.catch(() => undefined);
+	}, []);
+
+	return (
+		<div className="ml-auto flex items-center gap-3">
+			<div className="flex shrink-0 items-center gap-2">
+				{connections && <ZoneConnections connections={connections} />}
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button
+							type="button"
+							variant="outline"
+							size="icon"
+							className="relative shrink-0"
+							aria-label={`Уведомления: ${notifications.length}`}>
+							<BellIcon aria-hidden="true" />
+							{notifications.length > 0 ? (
+								<span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">
+									{notifications.length > 9 ? "9+" : notifications.length}
+								</span>
+							) : null}
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent
+						align="end"
+						className="max-h-80 w-[min(42rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] overflow-y-auto">
+						<DropdownMenuLabel>Уведомления</DropdownMenuLabel>
+						<DropdownMenuSeparator />
+						{notifications.length === 0 ? (
+							<div className="px-2 py-3 text-sm text-muted-foreground">Новых уведомлений нет.</div>
+						) : (
+							notifications.slice(0, 5).map((notification) => {
+								if (notification.type === "remark_assigned") {
+									return notification.remarkId ? (
+										<RemarkDetails
+											key={notification.id}
+											remarkId={notification.remarkId}
+											label={notification.message}
+											className="rounded-md border bg-background p-2 text-sm"
+										/>
+									) : (
+										<div key={notification.id} className="rounded-md border bg-muted/40 px-2 py-1.5 text-sm">
+											Замечание недоступно.
+										</div>
+									);
+								}
+
+								const target = notification.listId
+									? lists.find((list) => list.id === notification.listId)
+									: null;
+
+								return target ? (
+									<DropdownMenuItem
+										key={notification.id}
+										className="h-auto p-1"
+										onSelect={() => onSelectList(target)}>
+										<NotificationMessage message={notification.message} />
+									</DropdownMenuItem>
+								) : (
+									<div key={notification.id} className="rounded-md border bg-muted/40 px-2 py-1.5 text-sm">
+										<NotificationMessage message={notification.message} />
+									</div>
+								);
+							})
+						)}
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+		</div>
+	);
+}
+
 export function InstallationKanbanBoard({
 	lists,
 	session,
+	selectedList,
+	setSelectedList,
 }: {
 	lists: PriorityRoomListView[];
 	session: AuthSession;
+	selectedList: PriorityRoomListView | null;
+	setSelectedList: (list: PriorityRoomListView | null) => void;
 }) {
 	const router = useRouter();
 	const [pendingListId, setPendingListId] = useState<string | null>(null);
-	const [selectedList, setSelectedList] = useState<PriorityRoomListView | null>(null);
-	const [notifications, setNotifications] = useState<Awaited<ReturnType<typeof getMyNotifications>>>([]);
+	const boardScroll = useRef<HTMLDivElement>(null);
+	const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
+	const updateScrollEdges = useCallback(() => {
+		const element = boardScroll.current;
+		if (!element) return;
+		const left = element.scrollLeft > 1;
+		const right = element.scrollWidth - element.clientWidth - element.scrollLeft > 1;
+		setScrollEdges((current) =>
+			current.left === left && current.right === right ? current : { left, right }
+		);
+	}, []);
+	useEffect(() => {
+		const element = boardScroll.current;
+		if (!element) return;
+		updateScrollEdges();
+		const observer = new ResizeObserver(updateScrollEdges);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [updateScrollEdges]);
 	const listsByStatus = useMemo(
 		() =>
 			Object.fromEntries(
@@ -763,17 +912,11 @@ export function InstallationKanbanBoard({
 	);
 
 	useEffect(() => {
-		void getMyNotifications()
-			.then(setNotifications)
-			.catch(() => undefined);
-	}, []);
-
-	useEffect(() => {
 		const taskId = window.location.hash.replace("#kanban-task-", "");
 		if (!taskId || taskId === window.location.hash) return;
 		const target = lists.find((list) => list.id === taskId);
 		if (target) setSelectedList(target);
-	}, [lists]);
+	}, [lists, setSelectedList]);
 
 	async function transition(
 		list: PriorityRoomListView,
@@ -795,86 +938,18 @@ export function InstallationKanbanBoard({
 
 	return (
 		<>
-			<Card id="kanban" className="min-w-0">
-				<CardHeader className="grid-cols-1 wrap-anywhere">
-					<div className="flex items-center justify-between gap-3">
-						<CardTitle className="flex items-center gap-2">
-							<ClipboardListIcon className="size-4" />
-							Kanban списков кабелей
-						</CardTitle>
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									type="button"
-									variant="outline"
-									size="icon"
-									className="relative shrink-0"
-									aria-label={`Уведомления: ${notifications.length}`}>
-									<BellIcon aria-hidden="true" />
-									{notifications.length > 0 ? (
-										<span className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">
-											{notifications.length > 9 ? "9+" : notifications.length}
-										</span>
-									) : null}
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align="end"
-								className="max-h-80 w-[min(42rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] overflow-y-auto">
-								<DropdownMenuLabel>Уведомления</DropdownMenuLabel>
-								<DropdownMenuSeparator />
-								{notifications.length === 0 ? (
-									<div className="px-2 py-3 text-sm text-muted-foreground">Новых уведомлений нет.</div>
-								) : (
-									notifications.slice(0, 5).map((notification) => {
-										if (notification.type === "remark_assigned") {
-											return notification.remarkId ? (
-												<RemarkDetails
-													key={notification.id}
-													remarkId={notification.remarkId}
-													label={notification.message}
-													className="rounded-md border bg-background p-2 text-sm"
-												/>
-											) : (
-												<div
-													key={notification.id}
-													className="rounded-md border bg-muted/40 px-2 py-1.5 text-sm">
-													Замечание недоступно.
-												</div>
-											);
-										}
-
-										const target = notification.listId
-											? lists.find((list) => list.id === notification.listId)
-											: null;
-
-										return target ? (
-											<DropdownMenuItem
-												key={notification.id}
-												className="h-auto p-1"
-												onSelect={() => setSelectedList(target)}>
-												<NotificationMessage message={notification.message} />
-											</DropdownMenuItem>
-										) : (
-											<div
-												key={notification.id}
-												className="rounded-md border bg-muted/40 px-2 py-1.5 text-sm">
-												<NotificationMessage message={notification.message} />
-											</div>
-										);
-									})
-								)}
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</div>
-				</CardHeader>
-				<CardContent className="overflow-x-auto pb-4">
-					<div className="grid grid-cols-[repeat(5,minmax(18rem,1fr))] gap-4">
+			<section id="kanban" className="relative h-full min-w-0" aria-labelledby="kanban-heading">
+				<div
+					ref={boardScroll}
+					onScroll={updateScrollEdges}
+					tabIndex={0}
+					className="h-full overflow-x-auto overflow-y-hidden overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+					<div className="grid h-full min-w-[96rem] grid-cols-5 grid-rows-[minmax(0,1fr)] gap-4 px-4 pb-2">
 						{columns.map((column) => (
 							<div
 								key={column.status}
-								className={`flex min-h-72 min-w-0 flex-col rounded-xl border ${column.className}`}>
-								<div className="py-2 pl-3 pr-2">
+								className={`flex min-h-0 min-w-0 flex-col rounded-xl border ${column.className}`}>
+								<div className="shrink-0 py-2 pl-3 pr-2">
 									<div className="flex items-start justify-between gap-1 text-sm font-semibold">
 										<span>{column.title}</span>
 										<Badge
@@ -885,7 +960,11 @@ export function InstallationKanbanBoard({
 									</div>
 									<div className="text-xs text-muted-foreground">{column.description}</div>
 								</div>
-								<div className="grid flex-1 grid-cols-1 content-start gap-3 p-2 pt-0">
+								<div
+									tabIndex={listsByStatus[column.status].length > 0 ? 0 : undefined}
+									role="region"
+									aria-label={column.title}
+									className="scrollbar-soft grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto overscroll-y-contain p-2 pt-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
 									{listsByStatus[column.status].map((list) => (
 										<ListCard
 											key={list.id}
@@ -905,8 +984,20 @@ export function InstallationKanbanBoard({
 							</div>
 						))}
 					</div>
-				</CardContent>
-			</Card>
+				</div>
+				{scrollEdges.left && (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-linear-to-r from-background/90 to-transparent"
+					/>
+				)}
+				{scrollEdges.right && (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-linear-to-l from-background/90 to-transparent"
+					/>
+				)}
+			</section>
 			<TaskDialog list={selectedList} session={session} onClose={() => setSelectedList(null)} />
 		</>
 	);

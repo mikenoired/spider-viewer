@@ -1,27 +1,33 @@
 import {
-	BoxIcon,
 	ChevronDownIcon,
 	ChevronUpIcon,
 	DownloadIcon,
-	LayersIcon,
 	LoaderCircleIcon,
-	Maximize2Icon,
-	Minimize2Icon,
 	PinIcon,
 	PinOffIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 import { GroupProgressSheet } from "../../group-progress-sheet";
+import { sectionRoomGrid } from "../config";
 import { ManualRoomBlock } from "../manual-room-block";
 import type { LevelBand } from "../types";
 import { buildings, buildSection, type Floor, formatMark, groupsFor, sharedLevels } from "./levels";
 import { ModelView } from "./model-view";
 import { buildTraceIndex, traceCable } from "./trace";
 import { TracePanel } from "./trace-panel";
-import "./section.css";
+
+const buildingButton =
+	"cursor-pointer rounded-full px-3 py-1.5 text-xs leading-5 font-semibold hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 aria-pressed:bg-(--signal) aria-pressed:text-white motion-safe:transition-colors sm:px-4 sm:text-sm";
 
 export type SectionProps = {
 	levelBands: LevelBand[];
@@ -38,7 +44,7 @@ function initialFloor(floors: Floor[]) {
 	return populated.find((f) => f.mark === 13.2) ?? populated[0] ?? floors[0]!;
 }
 
-export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () => void }) {
+export function UnitSection(props: SectionProps) {
 	const {
 		levelBands,
 		canEditProgress,
@@ -57,7 +63,6 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 			? undefined
 			: (floors.find((f) => f.id === selected) ?? initialFloor(floors));
 	const [pinned, setPinned] = useState(false);
-	const [full, setFull] = useState(false);
 	const [catalogMode, setCatalogMode] = useState<boolean>();
 	const traces = useMemo(() => buildTraceIndex(floors, extra), [floors, extra]);
 	const [cableId, setCableId] = useState("");
@@ -79,14 +84,6 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 		observer.observe(container.current!);
 		return () => observer.disconnect();
 	}, []);
-	useEffect(() => {
-		if (!full || blocked) return;
-		function escape(event: KeyboardEvent) {
-			if (event.key === "Escape") setFull(false);
-		}
-		window.addEventListener("keydown", escape);
-		return () => window.removeEventListener("keydown", escape);
-	}, [full, blocked]);
 	const bands = active?.bands ?? extra;
 	const groups = groupsFor(bands);
 	const floorList = sharedLevels(floors, active?.building);
@@ -118,47 +115,25 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 	return (
 		<section
 			ref={container}
-			className="unit-section"
-			data-full={full}
+			className="group/model relative flex min-h-0 flex-1 flex-col bg-card tabular-nums [--signal:#0366bd] [--mist:#dceaf8] [--ink:#274c70] dark:[--signal:#075caa] dark:[--mist:#0e2137] dark:[--ink:#cbe3fa]"
 			data-compact={compact}
 			aria-label="Разрез энергоблока ВВЭР-1000">
-			<div className="section-head">
-				<div className="flex items-center gap-2">
-					<BoxIcon className="size-5 text-sky-600 dark:text-sky-300" />
-					<h2 className="font-semibold tracking-tight">ВВЭР-1000</h2>
-				</div>
-				<div className="flex items-center gap-1">
-					{canExportDailyReport && (
-						<Button
-							variant="ghost"
-							disabled={busy}
-							onClick={() => void handleDailyReportExport()}
-							aria-label="Выгрузить DOCX за день"
-							title="Выгрузить DOCX за день">
-							{exportingDailyReport ? <LoaderCircleIcon className="animate-spin" /> : <DownloadIcon />}
-							{!compact && "За день"}
-						</Button>
-					)}
-					<Button variant="ghost" onClick={onFlat}>
-						<LayersIcon />
-						Схема
-					</Button>
-					<Button
-						variant="ghost"
-						size="icon"
-						aria-label={full ? "Свернуть модель" : "На весь экран"}
-						onClick={() => setFull((v) => !v)}>
-						{full ? <Minimize2Icon /> : <Maximize2Icon />}
-					</Button>
-				</div>
-			</div>
-			<div className="section-body">
-				<div className="section-model">
-					<div className="section-switch">
+			<div
+				className={cn(
+					"grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_clamp(324px,28%,400px)] grid-rows-[minmax(0,1fr)]",
+					compact && "block h-full flex-none"
+				)}>
+				<div
+					className={cn(
+						"relative flex min-h-0 flex-col overflow-hidden text-(--ink) bg-[radial-gradient(ellipse_at_42%_42%,#ffffffa6,transparent_71%),linear-gradient(160deg,#f1f6fc_4%,var(--mist)_56%,#cedff4)] dark:bg-[radial-gradient(ellipse_at_40%_40%,#23466a,transparent_68%),linear-gradient(155deg,#102439,#081626)] before:pointer-events-none before:absolute before:inset-0 before:bg-[radial-gradient(currentColor_0.7px,transparent_1px)] before:bg-size-[17px_17px] before:opacity-[0.13]",
+						compact && "h-full"
+					)}>
+					<div className="relative z-1 mx-auto mt-3 flex items-center rounded-full border border-white/40 bg-card/85 p-1 text-foreground shadow-sm backdrop-blur-xl">
 						{(["unit", "containment"] as const).map((building) => (
 							<button
 								type="button"
 								key={building}
+								className={buildingButton}
 								aria-pressed={active?.building === building}
 								onClick={() => {
 									const choices = floors.filter((f) => f.building === building);
@@ -175,6 +150,7 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 						{extra.length > 0 && (
 							<button
 								type="button"
+								className={buildingButton}
 								aria-pressed={!active}
 								onClick={() => {
 									setSelected("extra");
@@ -194,11 +170,18 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 						select={choose}
 					/>
 					{active && (
-						<button type="button" className="section-overview" onClick={() => setCatalogMode(!catalog)}>
+						<button
+							type="button"
+							className="absolute bottom-10 left-2.5 cursor-pointer rounded-full border bg-card/85 px-3.5 py-2 text-xs font-semibold backdrop-blur-md"
+							onClick={() => setCatalogMode(!catalog)}>
 							{catalog ? "Общий вид" : "Листать этажи"}
 						</button>
 					)}
-					<div className="section-hint">
+					<div
+						className={cn(
+							"px-3 pt-2.5 pb-3.5 text-center text-xs",
+							compact && "px-2.5 pt-1.5 pb-2.5 text-[11px]"
+						)}>
 						{compact && !catalog && active
 							? "Коснитесь этажа, чтобы открыть его"
 							: catalog && active
@@ -210,7 +193,11 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 										: "Наведите на этаж или нажмите, чтобы закрепить"}
 					</div>
 				</div>
-				<div className="section-inspector">
+				<div
+					className={cn(
+						"flex min-h-0 min-w-0 flex-col overflow-y-auto border-l",
+						compact && "overflow-visible border-l-0"
+					)}>
 					<TracePanel
 						index={traces}
 						trace={trace}
@@ -221,24 +208,70 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 							revealModel();
 						}}
 					/>
-					<div className="section-controls">
+					<div
+						className={cn(
+							"shrink-0 border-b bg-linear-to-r from-card to-(--mist)/30 px-5 pt-4 pb-3",
+							compact && "px-4 py-2.5"
+						)}>
+						<div className="flex min-h-7 flex-wrap items-center justify-between gap-1">
+							<h3 className="text-sm font-medium text-muted-foreground">{title}</h3>
+							{canExportDailyReport &&
+								bands.length > 0 &&
+								(bands.length === 1 ? (
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={busy}
+										onClick={() => void handleDailyReportExport(bands[0]!.level)}>
+										{exportingLevel === bands[0]!.level ? (
+											<LoaderCircleIcon className="animate-spin" />
+										) : (
+											<DownloadIcon />
+										)}
+										Отчёт по уровню
+									</Button>
+								) : (
+									<DropdownMenu>
+										<DropdownMenuTrigger asChild>
+											<Button variant="outline" size="sm" disabled={busy}>
+												{bands.some((band) => band.level === exportingLevel) ? (
+													<LoaderCircleIcon className="animate-spin" />
+												) : (
+													<DownloadIcon />
+												)}
+												Отчёт по уровню
+												<ChevronDownIcon />
+											</Button>
+										</DropdownMenuTrigger>
+										<DropdownMenuContent align="end">
+											{bands.map((band) => (
+												<DropdownMenuItem
+													key={band.level}
+													onSelect={() => void handleDailyReportExport(band.level)}>
+													{band.level}
+												</DropdownMenuItem>
+											))}
+										</DropdownMenuContent>
+									</DropdownMenu>
+								))}
+						</div>
 						<div className="flex items-center justify-between gap-1">
 							<div className="min-w-0">
-								<span className="text-sm font-medium text-muted-foreground">{title}</span>
 								{active && (
-									<div className="section-select">
+									<div className="relative flex w-fit max-w-full items-center">
 										<select
+											className="w-[5.25em] max-w-full cursor-pointer appearance-none pr-5 text-[clamp(21px,5.6vw,26px)] font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-2"
 											aria-label="Отметка этажа"
 											value={active.id}
 											onChange={(event) => choose(floors.find((f) => f.id === event.target.value)!)}>
 											{floorList.map((floor) => (
-												<option key={floor.id} value={floor.id}>
+												<option className="bg-card text-sm" key={floor.id} value={floor.id}>
 													{formatMark(floor.mark)} м
 													{floor.building !== active.building ? " · " + buildings[floor.building] : ""}
 												</option>
 											))}
 										</select>
-										<ChevronDownIcon className="pointer-events-none size-4" />
+										<ChevronDownIcon className="pointer-events-none absolute right-0 size-4" />
 									</div>
 								)}
 							</div>
@@ -294,35 +327,19 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 							</span>
 						</div>
 					</div>
-					<div className="section-details scrollbar-soft" key={active?.id ?? "extra"}>
+					<div
+						className={cn("scrollbar-soft min-h-0 overflow-auto", compact && "max-h-[55svh]")}
+						key={active?.id ?? "extra"}>
 						{!groups.length && (
 							<p className="p-5 text-sm text-muted-foreground">На этой отметке в снимке нет помещений.</p>
 						)}
 						{bands.map((band) => (
 							<div key={band.level}>
-								{(canExportDailyReport || !active || bands.length > 1 || band.levelOrder !== active.mark) && (
-									<div className="flex items-center justify-between gap-2 px-4 pt-3 text-xs">
-										{(!active || bands.length > 1 || band.levelOrder !== active.mark) && (
-											<strong className="wrap-anywhere">{band.level}</strong>
-										)}
-										{canExportDailyReport && (
-											<Button
-												variant="outline"
-												size="sm"
-												disabled={busy}
-												onClick={() => void handleDailyReportExport(band.level)}>
-												{exportingLevel === band.level ? (
-													<LoaderCircleIcon className="animate-spin" />
-												) : (
-													<DownloadIcon />
-												)}
-												Отчёт по уровню
-											</Button>
-										)}
-									</div>
+								{(!active || bands.length > 1 || band.levelOrder !== active.mark) && (
+									<strong className="block wrap-anywhere px-4 pt-3 text-xs">{band.level}</strong>
 								)}
 								{groupsFor([band]).map((group) => (
-									<div className="section-zone" key={group.id}>
+									<div className="border-b p-4" key={group.id}>
 										<div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
 											<strong className="text-sm wrap-anywhere">{group.sourceZone || "Без зоны"}</strong>
 											<span className="text-muted-foreground">
@@ -342,7 +359,7 @@ export function UnitSection({ onFlat, ...props }: SectionProps & { onFlat: () =>
 													))}
 											</div>
 										)}
-										<div className="section-room section-labels">
+										<div className={cn(sectionRoomGrid, "border-b pt-3.5 text-[11px] text-muted-foreground")}>
 											<span>Помещение</span>
 											<span>Нитки</span>
 											<span className="text-right">Готовность</span>

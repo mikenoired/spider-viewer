@@ -49,8 +49,12 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement) {
 		glow = new Color(0x008bdd);
 	const ray = new Raycaster();
 	const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-	let width = 1,
-		height = 1;
+	let width = 0,
+		height = 0,
+		pixelRatio = 0;
+	let needsResize = true;
+	let cameraDirty = true;
+	let center: number | undefined;
 	let selected: Floor | undefined;
 	let trace: CableTrace | undefined;
 	let catalogMode = false,
@@ -96,11 +100,31 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement) {
 			last = pointText;
 		});
 		for (const line of overlay.querySelectorAll("path"))
-			line.setAttribute("d", line.classList.contains("gap") ? gap : solid);
+			line.setAttribute("d", line.hasAttribute("data-gap") ? gap : solid);
 	}
 
 	function render(now: number) {
 		frame = 0;
+		if (needsResize) {
+			needsResize = false;
+			const nextWidth = canvas.clientWidth;
+			const nextHeight = canvas.clientHeight;
+			const nextRatio = Math.min(window.devicePixelRatio, 2);
+			if (!nextWidth || !nextHeight) return;
+			if (width !== nextWidth || height !== nextHeight || pixelRatio !== nextRatio) {
+				width = nextWidth;
+				height = nextHeight;
+				pixelRatio = nextRatio;
+				// Resizing clears the WebGL buffer. Redraw it in this frame, before the next paint.
+				renderer.setDrawingBufferSize(width, height, pixelRatio);
+				cameraDirty = true;
+			}
+		}
+		if (!width || !height) return;
+		if (cameraDirty) {
+			updateCamera();
+			cameraDirty = false;
+		}
 		const t = motion.matches ? 1 : 1 - Math.exp(-Math.min(40, now - lastTime) / 62);
 		lastTime = now;
 		angle += (yaw - angle) * t;
@@ -124,11 +148,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement) {
 	function schedule() {
 		if (!frame) frame = requestAnimationFrame(render);
 	}
-	function update(floor: Floor | undefined, catalog: boolean, rotation: number, center?: number) {
-		selected = floor;
-		yaw = rotation;
-		catalogMode = catalog;
-		const focus = catalogMode && floor;
+	function updateCamera() {
+		const focus = catalogMode && selected;
 		const span = focus ? 91 : Math.max(sectionView.width, (sectionView.height * width) / height);
 		const halfHeight = ((span / 2) * height) / width;
 		camera.left = -span / 2;
@@ -136,25 +157,27 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement) {
 		camera.top = focus ? Math.min(halfHeight * 0.74, 24) : halfHeight;
 		camera.bottom = -camera.top;
 		const tilt = focus ? 0.12 : sectionView.tilt;
-		const y = focus ? (center ?? floor.mark) : sectionView.center;
+		const y = focus ? (center ?? focus.mark) : sectionView.center;
 		camera.position.set(0, y + 130 * Math.sin(tilt), 130 * Math.cos(tilt));
 		camera.lookAt(0, y, 0);
 		camera.updateProjectionMatrix();
 		camera.updateMatrixWorld();
+	}
+	const observer = new ResizeObserver(() => {
+		needsResize = true;
 		schedule();
-	}
-	function resize() {
-		width = Math.max(1, canvas.clientWidth);
-		height = Math.max(1, canvas.clientHeight);
-		renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-		renderer.setSize(width, height, false);
-		update(selected, catalogMode, yaw);
-	}
-	const observer = new ResizeObserver(resize);
+	});
 	observer.observe(canvas);
-	resize();
+	schedule();
 	return {
-		update,
+		update(floor: Floor | undefined, catalog: boolean, rotation: number, nextCenter?: number) {
+			selected = floor;
+			yaw = rotation;
+			catalogMode = catalog;
+			center = nextCenter;
+			cameraDirty = true;
+			schedule();
+		},
 		setTrace(next?: CableTrace) {
 			trace = next;
 			tracedFloors.clear();
@@ -162,6 +185,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement) {
 			schedule();
 		},
 		pick(x: number, y: number) {
+			if (!width || !height) return;
 			ray.setFromCamera(new Vector2((2 * x) / width - 1, 1 - (2 * y) / height), camera);
 			return ray.intersectObjects(pieces, false)[0]?.object.name;
 		},

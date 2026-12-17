@@ -15,7 +15,7 @@ import {
 	UserPlusIcon,
 	UsersIcon,
 } from "lucide-react";
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ChangePasswordDialog } from "@/components/auth/account-actions";
 import { Badge } from "@/components/ui/badge";
@@ -54,23 +54,7 @@ import { cn } from "@/lib/utils";
 import { LogoutConfirmDialog, LogoutMenuItem } from "./logout-button";
 import { ThemeMenuItem } from "./theme-toggle";
 
-type AppShellChromeContextValue = {
-	isChromeHidden: boolean;
-	setChromeHidden: (hidden: boolean) => void;
-};
-
-const AppShellChromeContext = createContext<AppShellChromeContextValue | null>(null);
 const accountCacheKey = "spider-viewer:account";
-
-export function useAppShellChrome() {
-	const context = useContext(AppShellChromeContext);
-
-	if (!context) {
-		throw new Error("useAppShellChrome must be used within AppShell.");
-	}
-
-	return context;
-}
 
 export function AppShell({ children, user }: { children: React.ReactNode; user: AuthSession }) {
 	useEffect(() => {
@@ -92,7 +76,6 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	});
 	const isDatabase = pathname === "/app/database" || pathname === "/app/database/";
 	const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
-	const [chromeHidden, setChromeHidden] = useState(false);
 	const [complaintCount, setComplaintCount] = useState<number | null>(0);
 	useEffect(() => {
 		if (!COMPLAINTS_ENABLED || user.role !== "super-admin") return;
@@ -117,14 +100,6 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 			window.clearInterval(timer);
 		};
 	}, [user.id, user.role]);
-	const chromeContextValue = useMemo(
-		() => ({
-			isChromeHidden: chromeHidden,
-			setChromeHidden,
-		}),
-		[chromeHidden]
-	);
-
 	useEffect(() => {
 		window.localStorage.setItem(
 			accountCacheKey,
@@ -137,56 +112,36 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	}, [user]);
 
 	return (
-		<AppShellChromeContext.Provider value={chromeContextValue}>
-			<SidebarProvider>
-				<AppSidebar
+		<SidebarProvider>
+			<AppSidebar pathname={pathname} user={user} complaintCount={complaintCount} />
+			<SidebarInset className="h-svh min-w-0 overflow-hidden [--app-shell-header-height:0rem] [--app-shell-content-padding:0rem]">
+				<header className="flex shrink-0 items-center gap-2 border-b bg-background px-2 pb-2 pt-[env(safe-area-inset-top)] transition-[opacity,transform] duration-200 ease-out md:hidden">
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon-sm"
+						onClick={() => setMobileNavigationOpen(true)}
+						aria-label="Открыть навигацию">
+						<PanelLeftIcon />
+					</Button>
+					<div className="min-w-0 flex-1 text-sm font-medium">{getPageTitle(pathname)}</div>
+				</header>
+				<div
+					className={cn(
+						"flex min-h-0 min-w-0 flex-1 flex-col",
+						isDatabase ? "overflow-hidden" : "overflow-auto pt-4"
+					)}>
+					{children}
+				</div>
+				<MobileNavigationSheet
 					pathname={pathname}
 					user={user}
-					chromeHidden={chromeHidden}
 					complaintCount={complaintCount}
+					open={mobileNavigationOpen}
+					onOpenChange={setMobileNavigationOpen}
 				/>
-				<SidebarInset className="h-svh min-w-0 overflow-hidden [--app-shell-header-height:0rem] [--app-shell-content-padding:0rem]">
-					<header
-						aria-hidden={chromeHidden}
-						inert={chromeHidden ? true : undefined}
-						className={cn(
-							"flex shrink-0 items-center gap-2 border-b bg-background px-2 pb-2 pt-[env(safe-area-inset-top)] transition-[opacity,transform] duration-200 ease-out md:hidden",
-							chromeHidden && "pointer-events-none -translate-y-full opacity-0"
-						)}>
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon-sm"
-							onClick={() => setMobileNavigationOpen(true)}
-							aria-label="Открыть навигацию">
-							<PanelLeftIcon />
-						</Button>
-						<div className="min-w-0 flex-1 text-sm font-medium">{getPageTitle(pathname)}</div>
-					</header>
-					<div
-						className={cn(
-							"flex min-h-0 min-w-0 flex-1 flex-col",
-							isDatabase ? "overflow-hidden" : "overflow-auto py-4"
-						)}>
-						{children}
-					</div>
-					{!isDatabase && !chromeHidden ? (
-						<div className="shrink-0 px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 text-xs text-muted-foreground">
-							<nav aria-label="Хлебные крошки">
-								{PROJECT_NAME} / <span aria-current="page">{getPageTitle(pathname)}</span>
-							</nav>
-						</div>
-					) : null}
-					<MobileNavigationSheet
-						pathname={pathname}
-						user={user}
-						complaintCount={complaintCount}
-						open={mobileNavigationOpen}
-						onOpenChange={setMobileNavigationOpen}
-					/>
-				</SidebarInset>
-			</SidebarProvider>
-		</AppShellChromeContext.Provider>
+			</SidebarInset>
+		</SidebarProvider>
 	);
 }
 
@@ -224,12 +179,10 @@ function SidebarLink({
 function AppSidebar({
 	pathname,
 	user,
-	chromeHidden,
 	complaintCount,
 }: {
 	pathname: string;
 	user: AuthSession;
-	chromeHidden: boolean;
 	complaintCount: number | null;
 }) {
 	const items = getNavigationItems(user.role);
@@ -237,12 +190,7 @@ function AppSidebar({
 	return (
 		<Sidebar
 			collapsible="icon"
-			aria-hidden={chromeHidden}
-			inert={chromeHidden ? true : undefined}
-			className={cn(
-				"z-50 transition-[left,right,width,opacity,transform] duration-200 ease-linear",
-				chromeHidden && "pointer-events-none -translate-x-6 opacity-0"
-			)}>
+			className="z-50 transition-[left,right,width,opacity,transform] duration-200 ease-linear">
 			<SidebarHeader className="flex-row items-center group-data-[collapsible=icon]:justify-center justify-between border-b p-2">
 				<span className="truncate text-sm font-semibold group-data-[collapsible=icon]:hidden">
 					{PROJECT_NAME}

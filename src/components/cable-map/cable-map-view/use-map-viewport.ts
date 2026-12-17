@@ -1,6 +1,5 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useAppShellChrome } from "@/components/layout/app-shell";
 import type { DashboardData } from "@/lib/cable-map/shared";
 
 import { boardWidth } from "./config";
@@ -13,7 +12,6 @@ const MAP_INERTIA_MIN_VELOCITY = 0.02;
 const MAP_INERTIA_FRICTION = 0.92;
 const MAP_WHEEL_ZOOM_SENSITIVITY = 0.0016;
 const MAP_BUTTON_ZOOM_DURATION = 180;
-const MAP_FULLSCREEN_EDGE_PADDING = 144;
 const MAP_PAN_IGNORE_SELECTOR =
 	"button, a, input, textarea, select, label, summary, [role='button'], [role='link'], [contenteditable='true'], [data-map-pan-ignore='true']";
 
@@ -82,28 +80,13 @@ function getCenterBetweenPointers(first: PointerSnapshot, second: PointerSnapsho
 	};
 }
 
-function normalizeWheelDelta(
-	event:
-		Pick<WheelEvent, "deltaMode" | "deltaY"> | Pick<React.WheelEvent<HTMLDivElement>, "deltaMode" | "deltaY">,
-	viewportHeight: number
-) {
-	if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) {
-		return event.deltaY * 16;
-	}
-
-	if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
-		return event.deltaY * viewportHeight;
-	}
-
-	return event.deltaY;
+function wheelDeltaScale(mode: number, viewportLength: number) {
+	if (mode === WheelEvent.DOM_DELTA_LINE) return 16;
+	if (mode === WheelEvent.DOM_DELTA_PAGE) return viewportLength;
+	return 1;
 }
 
-function useMapDimensions(
-	snapshot: DashboardData["snapshot"],
-	levelCount: number,
-	contentWidth: number,
-	isFullscreen: boolean
-) {
+function useMapDimensions(snapshot: DashboardData["snapshot"], levelCount: number, contentWidth: number) {
 	const viewportRef = useRef<HTMLDivElement | null>(null);
 	const contentMeasureRef = useRef<HTMLDivElement | null>(null);
 	const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
@@ -145,55 +128,12 @@ function useMapDimensions(
 		return () => {
 			resizeObserver.disconnect();
 		};
-	}, [isFullscreen]);
+	}, []);
 
 	return { viewportRef, contentMeasureRef, contentSize, viewportSize };
 }
 
-function useFullscreenEffects(
-	workspaceRef: RefObject<HTMLDivElement | null>,
-	isFullscreen: boolean,
-	setIsFullscreen: (next: boolean) => void
-) {
-	const { setChromeHidden } = useAppShellChrome();
-	const previousFocusedElementRef = useRef<HTMLElement | null>(null);
-
-	useEffect(() => {
-		setChromeHidden(isFullscreen);
-
-		const previousOverflow = document.body.style.overflow;
-		const previousOverscrollBehavior = document.body.style.overscrollBehavior;
-		const handleKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				setIsFullscreen(false);
-			}
-		};
-
-		if (isFullscreen) {
-			previousFocusedElementRef.current =
-				document.activeElement instanceof HTMLElement ? document.activeElement : null;
-			document.body.style.overflow = "hidden";
-			document.body.style.overscrollBehavior = "none";
-			window.addEventListener("keydown", handleKeyDown);
-			requestAnimationFrame(() => workspaceRef.current?.focus());
-		}
-
-		return () => {
-			setChromeHidden(false);
-			document.body.style.overflow = previousOverflow;
-			document.body.style.overscrollBehavior = previousOverscrollBehavior;
-			window.removeEventListener("keydown", handleKeyDown);
-
-			if (isFullscreen) {
-				previousFocusedElementRef.current?.focus();
-				previousFocusedElementRef.current = null;
-			}
-		};
-	}, [isFullscreen, setChromeHidden]);
-}
-
 export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: number) {
-	const workspaceRef = useRef<HTMLDivElement | null>(null);
 	const dragStateRef = useRef<DragState | null>(null);
 	const offsetRef = useRef({ x: 0, y: 0 });
 	const zoomRef = useRef(1);
@@ -208,21 +148,18 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 	const didInitializeViewportRef = useRef(false);
 	const [zoom, setZoom] = useState(1);
 	const [offset, setOffset] = useState({ x: 0, y: 0 });
-	const [workspaceHeight, setWorkspaceHeight] = useState(0);
 	const [isDragging, setIsDragging] = useState(false);
-	const [isFullscreen, setIsFullscreen] = useState(false);
 	const [overlayLocks, setOverlayLocks] = useState<Record<string, boolean>>({});
 	const isOverlayOpen = Object.keys(overlayLocks).length > 0;
-	const canvasSidePadding = isFullscreen ? MAP_FULLSCREEN_EDGE_PADDING : 32;
-	const canvasTopPadding = isFullscreen ? MAP_FULLSCREEN_EDGE_PADDING : 16;
-	const canvasBottomPadding = isFullscreen ? MAP_FULLSCREEN_EDGE_PADDING : 24;
+	const canvasSidePadding = 32;
+	const canvasTopPadding = 16;
+	const canvasBottomPadding = 24;
 	const contentWidth = boardWidth + canvasSidePadding * 2;
 
 	const { viewportRef, contentMeasureRef, contentSize, viewportSize } = useMapDimensions(
 		snapshot,
 		levelCount,
-		contentWidth,
-		isFullscreen
+		contentWidth
 	);
 	const measuredContentWidth = Math.max(contentWidth, contentSize.width || contentWidth);
 
@@ -294,45 +231,20 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 	}, []);
 
 	useEffect(() => {
-		if (!workspaceRef.current) {
-			return;
-		}
-
-		const element = workspaceRef.current;
-		const updateSize = () => setWorkspaceHeight(element.offsetHeight);
-		const resizeObserver = new ResizeObserver(updateSize);
-
-		updateSize();
-		resizeObserver.observe(element);
-
-		return () => {
-			resizeObserver.disconnect();
-		};
-	}, []);
-
-	useEffect(() => {
 		const viewport = viewportRef.current;
 
 		if (!viewport) {
 			return;
 		}
 
-		const preventBrowserZoom = (event: WheelEvent) => {
-			if (event.ctrlKey) {
-				event.preventDefault();
-			}
-		};
-
 		const preventSafariGestureZoom = (event: Event) => {
 			event.preventDefault();
 		};
 
-		viewport.addEventListener("wheel", preventBrowserZoom, { passive: false });
 		viewport.addEventListener("gesturestart", preventSafariGestureZoom, { passive: false });
 		viewport.addEventListener("gesturechange", preventSafariGestureZoom, { passive: false });
 
 		return () => {
-			viewport.removeEventListener("wheel", preventBrowserZoom);
 			viewport.removeEventListener("gesturestart", preventSafariGestureZoom);
 			viewport.removeEventListener("gesturechange", preventSafariGestureZoom);
 		};
@@ -374,8 +286,6 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 		pinchStateRef.current = null;
 		restoreDragSession(undefined, false);
 	}, [cancelInertia, cancelWheelZoomFrame, cancelZoomAnimation, isOverlayOpen, restoreDragSession]);
-
-	useFullscreenEffects(workspaceRef, isFullscreen, setIsFullscreen);
 
 	const clampOffset = useCallback(
 		(nextX: number, nextY: number, scale: number) => {
@@ -815,25 +725,31 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 		pinchStateRef.current = null;
 	}, [restoreDragSession]);
 
-	const handleViewportWheel = useCallback(
-		(event: React.WheelEvent<HTMLDivElement>) => {
-			if (isOverlayOpen) {
-				return;
-			}
+	useEffect(() => {
+		const viewport = viewportRef.current;
+		if (!viewport) return;
 
-			if (!event.ctrlKey) {
-				return;
-			}
+		const handleWheel = (event: WheelEvent) => {
+			if (isOverlayOpen) return;
 
 			event.preventDefault();
+			const mode = event.deltaMode;
 
-			const viewport = viewportRef.current;
-
-			if (!viewport) {
+			if (!event.ctrlKey) {
+				const horizontal = event.shiftKey && event.deltaX === 0;
+				const dx = (horizontal ? event.deltaY : event.deltaX) * wheelDeltaScale(mode, viewport.clientWidth);
+				const dy = horizontal ? 0 : event.deltaY * wheelDeltaScale(mode, viewport.clientHeight);
+				cancelInertia();
+				cancelWheelZoomFrame();
+				cancelZoomAnimation();
+				setOffset((current) => {
+					const next = clampOffset(current.x - dx, current.y - dy, zoomRef.current);
+					return next.x === current.x && next.y === current.y ? current : next;
+				});
 				return;
 			}
 
-			const normalizedDelta = normalizeWheelDelta(event, viewport.clientHeight);
+			const normalizedDelta = event.deltaY * wheelDeltaScale(mode, viewport.clientHeight);
 			const previousState = wheelZoomStateRef.current;
 
 			wheelZoomStateRef.current = {
@@ -861,17 +777,15 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 
 				applyZoom(nextZoom, pendingState.anchor);
 			});
-		},
-		[applyZoom, isOverlayOpen]
-	);
+		};
+
+		viewport.addEventListener("wheel", handleWheel, { passive: false });
+		return () => viewport.removeEventListener("wheel", handleWheel);
+	}, [applyZoom, cancelInertia, cancelWheelZoomFrame, cancelZoomAnimation, clampOffset, isOverlayOpen]);
 
 	return {
-		workspaceRef,
 		viewportRef,
 		contentMeasureRef,
-		workspaceHeight,
-		isFullscreen,
-		setIsFullscreen,
 		isDragging,
 		isOverlayOpen,
 		zoom,
@@ -888,6 +802,5 @@ export function useMapViewport(snapshot: DashboardData["snapshot"], levelCount: 
 		handleViewportPointerUp,
 		handleViewportPointerCancel,
 		handleViewportLostPointerCapture,
-		handleViewportWheel,
 	};
 }

@@ -1,5 +1,8 @@
 import type { GraphBucketView } from "@/lib/cable-map/shared";
 
+export const sectionRoomGrid =
+	"grid w-full grid-cols-[minmax(0,1fr)_40px_96px_14px] items-center gap-1.5 px-1.5 text-left [&>:nth-child(2)]:text-center";
+
 export const shaftPalette = {
 	0: {
 		line: "#111827",

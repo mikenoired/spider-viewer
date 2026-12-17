@@ -48,7 +48,12 @@ import type { GraphCableView, GraphGroupView } from "@/lib/cable-map/shared";
 import { shaftBucketLabels } from "@/lib/cable-map/shared";
 import { cn } from "@/lib/utils";
 
-import { formatMapRoomLabel } from "./cable-map-view/config";
+import { formatMapRoomLabel, sectionRoomGrid } from "./cable-map-view/config";
+
+const sectionRoomRow = cn(
+	sectionRoomGrid,
+	"border-b py-2.5 text-[13px] data-[route=true]:bg-orange-500/10 data-[route=true]:pl-2.5 data-[route=true]:shadow-[inset_3px_0_#f37814] group-data-[compact=true]/model:min-h-11"
+);
 
 type DraftCable = GraphCableView;
 
@@ -656,13 +661,13 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 		<>
 			<Sheet open={open} onOpenChange={handleOpenChange}>
 				{variant === "section" ? (
-					<div className="section-rooms">
+					<div>
 						{group.primaryRooms.map((room) => (
 							<button
 								key={room.id}
 								type="button"
 								data-route={routeStops?.some((stop) => stop.roomId === room.id)}
-								className="section-room"
+								className={cn(sectionRoomRow, "cursor-pointer hover:bg-sky-500/10")}
 								onClick={() => {
 									setExpandedRoomIds(new Set([room.id]));
 									setOpen(true);
@@ -678,8 +683,11 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 								</span>
 								<span>{room.threadCount}</span>
 								<span className="flex items-center justify-end gap-2">
-									<span className="section-meter">
-										<span style={{ width: room.progress + "%" }} />
+									<span className="h-1 w-10 rounded-full bg-muted">
+										<span
+											className="block h-full rounded-full bg-cyan-600"
+											style={{ width: room.progress + "%" }}
+										/>
 									</span>
 									{room.progress}%
 								</span>
@@ -691,7 +699,7 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 								<div
 									key={room.id}
 									data-route={routeStops?.some((stop) => stop.roomId === room.id)}
-									className="section-room text-muted-foreground">
+									className={cn(sectionRoomRow, "text-muted-foreground")}>
 									<span className="wrap-anywhere">
 										<span className="sr-only">Куда </span>→ {room.roomName}
 										{room.priorityAuthors.length > 0 && (

@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -93,7 +93,7 @@ function TaskDeadlineField({
 							<CalendarIcon />
 						</Button>
 					</PopoverTrigger>
-					<PopoverContent align="end" className="w-auto overflow-hidden p-0">
+					<PopoverContent align="end" className="z-[121] w-auto overflow-hidden p-0">
 						<Calendar
 							mode="single"
 							locale={ru}
@@ -210,6 +210,7 @@ function createTaskFileData(file: File, reviewedRows: DocumentCableRow[] | null)
 
 export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	const router = useRouter();
+	const [open, setOpen] = useState(false);
 	const ocr = useDocumentOcrJob(session.id);
 	const [selectedFile, setFile] = useState<File | null>(null);
 	const file = selectedFile ?? ocr.job?.file ?? null;
@@ -311,157 +312,170 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 	}
 
 	return (
-		<Card>
-			<CardHeader className="border-b">
-				<CardTitle>Сформировать задание</CardTitle>
-			</CardHeader>
-			<CardContent className="space-y-5">
-				<FieldGroup className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-					<Field>
-						<FieldLabel htmlFor="cable-task-title">Название</FieldLabel>
-						<Input
-							id="cable-task-title"
-							value={title}
-							onChange={(event) => setTitle(event.target.value)}
-							placeholder="По умолчанию — имя файла"
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				if (next || (!busy && !rereadingDocument)) setOpen(next);
+			}}>
+			<DialogTrigger asChild>
+				<Button variant="outline">Сформировать задание</Button>
+			</DialogTrigger>
+			<DialogContent
+				aria-describedby={undefined}
+				showCloseButton={!busy && !rereadingDocument}
+				className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto sm:max-w-2xl lg:max-w-5xl">
+				<DialogHeader className="pr-8">
+					<DialogTitle>Сформировать задание</DialogTitle>
+				</DialogHeader>
+				<div className="min-w-0 space-y-5">
+					<FieldGroup className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+						<Field>
+							<FieldLabel htmlFor="cable-task-title">Название</FieldLabel>
+							<Input
+								id="cable-task-title"
+								value={title}
+								onChange={(event) => setTitle(event.target.value)}
+								placeholder="По умолчанию — имя файла"
+								disabled={busy}
+							/>
+						</Field>
+						<Field>
+							<FieldLabel>Приоритет</FieldLabel>
+							<select
+								className="h-9 rounded-md border bg-background px-3"
+								value={priority}
+								onChange={(event) => setPriority(event.target.value as TaskPriority)}
+								disabled={busy}>
+								<option value="high">Первый / высокий</option>
+								<option value="normal">Второй / обычный</option>
+								<option value="low">Третий / низкий</option>
+							</select>
+						</Field>
+						<TaskDeadlineField
+							value={deadlineInput}
+							date={deadlineDate}
 							disabled={busy}
+							onChange={setDeadlineInput}
 						/>
-					</Field>
-					<Field>
-						<FieldLabel>Приоритет</FieldLabel>
-						<select
-							className="h-9 rounded-md border bg-background px-3"
-							value={priority}
-							onChange={(event) => setPriority(event.target.value as TaskPriority)}
-							disabled={busy}>
-							<option value="high">Первый / высокий</option>
-							<option value="normal">Второй / обычный</option>
-							<option value="low">Третий / низкий</option>
-						</select>
-					</Field>
-					<TaskDeadlineField
-						value={deadlineInput}
-						date={deadlineDate}
-						disabled={busy}
-						onChange={setDeadlineInput}
-					/>
-					<Field className="rounded-xl border bg-muted/30 p-4 lg:col-span-3">
-						<FieldLabel htmlFor="cable-task-file">Список кабелей (как в кабельном журнале)</FieldLabel>
-						<Input
-							id="cable-task-file"
-							type="file"
-							accept=".ods,.xlsx,.xls,.pdf,.png,.jpg,.jpeg"
-							disabled={busy || recognizingDocument}
-							onChange={(event) => {
-								ocr.clear();
-								setFileRevision((previous) => previous + 1);
-								setFile(event.target.files?.[0] ?? null);
-								setImportComment("");
+						<Field className="rounded-xl border bg-muted/30 p-4 lg:col-span-3">
+							<FieldLabel htmlFor="cable-task-file">Список кабелей (как в кабельном журнале)</FieldLabel>
+							<Input
+								id="cable-task-file"
+								type="file"
+								accept=".ods,.xlsx,.xls,.pdf,.png,.jpg,.jpeg"
+								disabled={busy || recognizingDocument}
+								onChange={(event) => {
+									ocr.clear();
+									setFileRevision((previous) => previous + 1);
+									setFile(event.target.files?.[0] ?? null);
+									setImportComment("");
+									setAnalysis(null);
+									setReviewedRows(null);
+									setDocumentReview([]);
+								}}
+							/>
+							<FieldDescription>
+								Файл, который вы прикрепляете, будет добавлен как отдельное задание.
+								<br />
+								Он должен содержать KKS или номер нитки.
+							</FieldDescription>
+						</Field>
+					</FieldGroup>
+
+					{file && scan ? (
+						<DocumentRecognition
+							key={fileRevision}
+							file={file}
+							ocr={ocr}
+							review={documentReview}
+							onResetReview={() => setDocumentReview([])}
+							disabled={busy}
+							onBusyChange={setRereadingDocument}
+							onRows={(rows) => {
+								setReviewedRows(rows);
 								setAnalysis(null);
-								setReviewedRows(null);
-								setDocumentReview([]);
 							}}
 						/>
-						<FieldDescription>
-							Файл, который вы прикрепляете, будет добавлен как отдельное задание.
-							<br />
-							Он должен содержать KKS или номер нитки.
-						</FieldDescription>
-					</Field>
-				</FieldGroup>
+					) : null}
+					{scan && !canImportScan ? (
+						<p className="text-sm text-amber-700">Загрузка PDF/сканов для вашего подразделения недоступна.</p>
+					) : null}
 
-				{file && scan ? (
-					<DocumentRecognition
-						key={fileRevision}
-						file={file}
-						ocr={ocr}
-						review={documentReview}
-						onResetReview={() => setDocumentReview([])}
-						disabled={busy}
-						onBusyChange={setRereadingDocument}
-						onRows={(rows) => {
-							setReviewedRows(rows);
-							setAnalysis(null);
-						}}
-					/>
-				) : null}
-				{scan && !canImportScan ? (
-					<p className="text-sm text-amber-700">Загрузка PDF/сканов для вашего подразделения недоступна.</p>
-				) : null}
-
-				{analysis ? (
-					<div className="grid gap-3 rounded-lg border bg-muted/20 p-3 text-sm">
-						<TaskImportAnalysisSummary analysis={analysis} hasProblemPositions={hasProblemPositions} />
-						{analysis.allowedStages.length > 0 && analysis.matchedCount > 0 ? (
-							<Field>
-								<FieldLabel htmlFor="kanban-import-comment">Комментарий к импорту</FieldLabel>
-								<textarea
-									className="min-h-20 rounded-md border bg-background p-2 text-sm"
-									id="kanban-import-comment"
-									maxLength={importCommentMaxLength}
-									disabled={importing}
-									value={importComment}
-									onChange={(event) => setImportComment(event.target.value)}
-								/>
-							</Field>
-						) : null}
-						{analysis.allowedStages.length > 0 ? (
-							<label className="grid gap-1">
-								<span className="text-xs font-medium">Куда добавить загруженный список</span>
-								<select
-									className="h-9 rounded-md border bg-background px-3"
-									value={stage}
-									onChange={(event) => setStage(event.target.value as PriorityListKanbanStatus)}>
-									{analysis.allowedStages.map((item) => (
-										<option key={item} value={item}>
-											{stageLabels[item]}
-										</option>
-									))}
-								</select>
-							</label>
-						) : (
-							<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
-								Для подразделения «{departmentLabels[session.department]}» импорт списка в Kanban не разрешён.
-							</div>
-						)}
-					</div>
-				) : null}
-
-				<div className="flex flex-wrap items-center gap-2 border-t pt-4">
-					<Button
-						type="button"
-						variant="outline"
-						onClick={() => void analyze()}
-						disabled={!file || busy || recognizingDocument || (scan && (!reviewedRows || !canImportScan))}>
-						{analyzing ? <LoaderCircleIcon className="animate-spin" /> : <FileSearchIcon />}
-						Анализировать файл
-					</Button>
 					{analysis ? (
+						<div className="grid gap-3 rounded-lg border bg-muted/20 p-3 text-sm">
+							<TaskImportAnalysisSummary analysis={analysis} hasProblemPositions={hasProblemPositions} />
+							{analysis.allowedStages.length > 0 && analysis.matchedCount > 0 ? (
+								<Field>
+									<FieldLabel htmlFor="kanban-import-comment">Комментарий к импорту</FieldLabel>
+									<textarea
+										className="min-h-20 rounded-md border bg-background p-2 text-sm"
+										id="kanban-import-comment"
+										maxLength={importCommentMaxLength}
+										disabled={importing}
+										value={importComment}
+										onChange={(event) => setImportComment(event.target.value)}
+									/>
+								</Field>
+							) : null}
+							{analysis.allowedStages.length > 0 ? (
+								<label className="grid gap-1">
+									<span className="text-xs font-medium">Куда добавить загруженный список</span>
+									<select
+										className="h-9 rounded-md border bg-background px-3"
+										value={stage}
+										onChange={(event) => setStage(event.target.value as PriorityListKanbanStatus)}>
+										{analysis.allowedStages.map((item) => (
+											<option key={item} value={item}>
+												{stageLabels[item]}
+											</option>
+										))}
+									</select>
+								</label>
+							) : (
+								<div className="rounded border border-amber-300 bg-amber-50 p-2 text-amber-900">
+									Для подразделения «{departmentLabels[session.department]}» импорт списка в Kanban не
+									разрешён.
+								</div>
+							)}
+						</div>
+					) : null}
+
+					<div className="flex flex-wrap items-center gap-2 border-t pt-4">
 						<Button
 							type="button"
-							onClick={() => void confirmImport()}
-							disabled={
-								importing ||
-								recognizingDocument ||
-								analysis.matchedCount === 0 ||
-								analysis.allowedStages.length === 0
-							}>
-							{importing ? <LoaderCircleIcon className="animate-spin" /> : <UploadIcon />}
-							{hasProblemPositions ? "Импортировать найденные" : "Подтвердить импорт"}
+							variant="outline"
+							onClick={() => void analyze()}
+							disabled={!file || busy || recognizingDocument || (scan && (!reviewedRows || !canImportScan))}>
+							{analyzing ? <LoaderCircleIcon className="animate-spin" /> : <FileSearchIcon />}
+							Анализировать файл
 						</Button>
-					) : null}
-					{session.role === "super-admin" ? (
-						<Button
-							type="button"
-							variant="secondary"
-							className="sm:ml-auto"
-							disabled={busy}
-							onClick={() => void createDemo()}>
-							Создать 3 демонстрационных списка
-						</Button>
-					) : null}
+						{analysis ? (
+							<Button
+								type="button"
+								onClick={() => void confirmImport()}
+								disabled={
+									importing ||
+									recognizingDocument ||
+									analysis.matchedCount === 0 ||
+									analysis.allowedStages.length === 0
+								}>
+								{importing ? <LoaderCircleIcon className="animate-spin" /> : <UploadIcon />}
+								{hasProblemPositions ? "Импортировать найденные" : "Подтвердить импорт"}
+							</Button>
+						) : null}
+						{session.role === "super-admin" ? (
+							<Button
+								type="button"
+								variant="secondary"
+								className="sm:ml-auto"
+								disabled={busy}
+								onClick={() => void createDemo()}>
+								Создать 3 демонстрационных списка
+							</Button>
+						) : null}
+					</div>
 				</div>
-			</CardContent>
-		</Card>
+			</DialogContent>
+		</Dialog>
 	);
 }

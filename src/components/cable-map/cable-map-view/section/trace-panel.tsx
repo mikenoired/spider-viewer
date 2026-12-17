@@ -24,7 +24,7 @@ export function TracePanel({
 		const { stops, cable } = trace;
 		const unknown = stops.some((stop) => !stop.floor);
 		return (
-			<div className="trace-panel">
+			<div className="max-h-[min(230px,30svh)] shrink-0 overflow-auto border-b bg-card px-4 py-3 text-sm">
 				<div className="flex items-center gap-2">
 					<RouteIcon className="size-4 shrink-0 text-orange-600" />
 					<strong className="flex-1 wrap-anywhere">
@@ -38,12 +38,13 @@ export function TracePanel({
 						<XIcon />
 					</Button>
 				</div>
-				<div className="trace-stops">
+				<div className="mt-1 mb-1.5 wrap-anywhere text-[13px]">
 					{stops.map(({ name, floor, zone }, i) => (
 						<span key={i}>
 							{i > 0 && " → "}
 							<button
 								type="button"
+								className="max-w-full cursor-pointer py-1 font-semibold text-(--ink) enabled:hover:underline disabled:cursor-default disabled:text-muted-foreground"
 								disabled={!floor}
 								onClick={() => floor && visit(floor)}
 								title={
@@ -79,7 +80,7 @@ export function TracePanel({
 		}
 	return (
 		<div
-			className="trace-panel"
+			className="relative z-2 shrink-0"
 			onBlur={(event) => {
 				if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
 			}}
@@ -94,10 +95,11 @@ export function TracePanel({
 					setQuery("");
 				}
 			}}>
-			<label className="trace-input">
+			<label className="flex items-center gap-2  bg-muted px-3 py-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
 				<SearchIcon className="size-4 shrink-0" />
 				<input
 					type="search"
+					className="w-full min-w-0 text-base outline-none md:text-sm"
 					aria-label="Найти кабель"
 					placeholder="Кабель, номер или помещение"
 					value={query}
@@ -110,11 +112,12 @@ export function TracePanel({
 				/>
 			</label>
 			{open && (
-				<div className="trace-results scrollbar-soft">
+				<div className="scrollbar-soft absolute inset-x-0 top-full max-h-[min(310px,38svh)] overflow-auto overscroll-contain rounded-lg border bg-popover text-sm shadow-lg">
 					{matches.map((cable) => (
 						<button
 							type="button"
 							key={cable.id}
+							className="w-full cursor-pointer wrap-anywhere px-3.5 py-2.5 text-left hover:bg-muted focus-visible:bg-muted"
 							onMouseDown={(event) => event.preventDefault()}
 							onClick={() => {
 								setOpen(false);

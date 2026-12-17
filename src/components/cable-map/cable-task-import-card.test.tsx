@@ -85,6 +85,7 @@ describe("task import warnings", () => {
 		render(
 			<CableTaskImportCard session={{ id: "user-1", login: "tester", role: "user", department: "tai" }} />
 		);
+		fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 		fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
 			target: { files: [new File(["workbook"], "priority.xlsx")] },
 		});
@@ -114,6 +115,7 @@ it("keeps the original marking until a reviewed proposal is explicitly selected"
 	render(
 		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
 	);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
 		target: { files: [new File(["%PDF-1.7"], "task.pdf")] },
 	});
@@ -156,6 +158,7 @@ it("reports completed pages instead of a single OCR pass and keeps the count on 
 	render(
 		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
 	);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
 		target: { files: [new File(["%PDF-1.7"], "progress.pdf")] },
 	});
@@ -271,6 +274,7 @@ it("analyzes a manually entered cable and reports the other unreadable page", as
 	render(
 		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
 	);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
 		target: { files: [new File(["%PDF-1.7"], "unreadable.pdf")] },
 	});
@@ -348,6 +352,7 @@ it("continues OCR while the Kanban page is unmounted and restores the result on 
 		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
 	);
 	const screenState = render(form);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
 		target: { files: [new File(["%PDF-1.7"], "continue.pdf")] },
 	});
@@ -358,6 +363,7 @@ it("continues OCR while the Kanban page is unmounted and restores the result on 
 	screenState.rerender(<div>Другая вкладка приложения</div>);
 	const aborted = (await started.promise).aborted;
 	screenState.rerender(form);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	const progress = screen.queryByRole("progressbar", { name: "Распознавание документа" });
 	const restoredProgress = progress?.getAttribute("aria-valuetext");
 	screenState.rerender(<div>Другая вкладка приложения</div>);
@@ -365,6 +371,7 @@ it("continues OCR while the Kanban page is unmounted and restores the result on 
 	expect(aborted).toBe(false);
 	expect(restoredProgress).toBe("1 из 2 страниц");
 	screenState.rerender(form);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	expect(((await screen.findByLabelText("Маркировка / KKS, строка 1")) as HTMLInputElement).value).toBe(
 		"1HX98K176"
 	);
@@ -427,6 +434,7 @@ it("sends the column and comment selected after scan analysis when importing the
 	render(
 		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
 	);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	fireEvent.change(screen.getByLabelText("Список кабелей (как в кабельном журнале)"), {
 		target: { files: [new File(["%PDF-1.7"], "task.pdf")] },
 	});
@@ -472,6 +480,7 @@ it.each([
 	render(
 		<CableTaskImportCard session={{ id: "reader", login: "tester", role: "user", department: "tai" }} />
 	);
+	fireEvent.click(screen.getByRole("button", { name: "Сформировать задание" }));
 	const deadline = screen.getByLabelText("Плановый срок (необязательно)");
 	fireEvent.change(deadline, { target: { value: "30.12.2026" } });
 	fireEvent.change(deadline, { target: { value: input } });

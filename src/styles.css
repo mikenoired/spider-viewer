@@ -272,7 +272,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   [data-slot="button"], [data-slot="tabs-trigger"], [data-slot="sidebar-menu-button"],
-  [data-slot$="-content"], [data-slot$="-overlay"], .unit-section * {
+  [data-slot$="-content"], [data-slot$="-overlay"] {
     animation-duration: .01ms !important;
     transition-duration: .01ms !important;
   }

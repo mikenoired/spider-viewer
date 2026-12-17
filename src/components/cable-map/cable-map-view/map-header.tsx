@@ -3,7 +3,6 @@ import {
 	graphSubzoneLabelsBySnapshotKind,
 	mapTitleBySnapshotKind,
 	type SnapshotKind,
-	type ZoneConnectionView,
 } from "@/lib/cable-map/shared";
 
 import type { GraphSide } from "./types";
@@ -29,38 +28,6 @@ export function MapTitle({ snapshotKind, showZones }: { snapshotKind: SnapshotKi
 				</div>
 			</div>
 		</div>
-	);
-}
-
-export function ZoneConnections({ connections }: { connections: ZoneConnectionView[] }) {
-	return (
-		<details className="rounded-lg border border-border bg-card px-4 py-3 text-sm">
-			<summary className="cursor-pointer font-semibold">Связи между зонами</summary>
-			<table className="mt-3 w-full text-left">
-				<thead className="border-b text-muted-foreground">
-					<tr>
-						<th scope="col" className="py-2 pr-2 font-medium">
-							Откуда
-						</th>
-						<th scope="col" className="py-2 pr-2 font-medium">
-							Куда
-						</th>
-						<th scope="col" className="py-2 text-right font-medium">
-							Кабелей
-						</th>
-					</tr>
-				</thead>
-				<tbody className="divide-y">
-					{connections.map(({ fromZone, toZone, cableCount }) => (
-						<tr key={JSON.stringify([fromZone, toZone])}>
-							<td className="py-2 pr-2">{fromZone}</td>
-							<td className="py-2 pr-2">{toZone || "Зона не указана"}</td>
-							<td className="py-2 text-right tabular-nums">{cableCount.toLocaleString("ru-RU")}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</details>
 	);
 }
 
@@ -131,23 +98,5 @@ export function PathHeader({ side }: { side: GraphSide }) {
 				</g>
 			))}
 		</svg>
-	);
-}
-
-export function SummaryCard({
-	title,
-	value,
-	description,
-}: {
-	title: string;
-	value: string;
-	description: string;
-}) {
-	return (
-		<div className="flex min-w-0 flex-col gap-2 px-1 py-2">
-			<div className="text-xs font-medium tracking-wide text-muted-foreground">{title}</div>
-			<div className="truncate text-2xl font-semibold leading-tight text-foreground">{value}</div>
-			<div className="text-sm leading-snug text-muted-foreground">{description}</div>
-		</div>
 	);
 }
