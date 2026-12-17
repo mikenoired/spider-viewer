@@ -22,6 +22,7 @@ import { readImportComment } from "@/lib/import-comment";
 import { archiveUpload } from "@/lib/uploads.server";
 
 import { ensureCanonicalCableBase, ensureUploadFile, getCableExternalKey } from "./import.server";
+import { acceptedItems } from "./installation-state.server";
 import { remarkVisibility } from "./remarks.server";
 import type {
 	CreateKanbanRemarkInput,
@@ -666,6 +667,7 @@ function canTransition(
 	session: AuthSession,
 	current: PriorityListKanbanStatus
 ) {
+	if (input.action === "confirm" && current !== "curator_review") return false;
 	if (session.role === "super-admin") return true;
 	if (input.action === "accept") return session.department === "skm" && current === "formed";
 	if (input.action === "complete") return session.department === "skm" && current === "in_progress";
@@ -694,6 +696,12 @@ function transitionTarget(input: TransitionKanbanTaskInput, current: PriorityLis
 	};
 }
 
+type ReturnedMark = {
+	id: string;
+	completedAt: Date | null;
+	completedByUserId: string | null;
+};
+
 export async function transitionKanbanTask(input: TransitionKanbanTaskInput, session: AuthSession) {
 	const db = getDb();
 	const [list] = await db
@@ -716,7 +724,13 @@ export async function transitionKanbanTask(input: TransitionKanbanTaskInput, ses
 		throw new Error("Отметить выполненной может только назначенный исполнитель.");
 	}
 
-	const target = transitionTarget(input, list.status);
+	const reason = input.reason?.trim();
+	if (input.action === "return" && (!reason || reason.length < 3))
+		throw new Error("Укажите причину возврата.");
+	const target =
+		input.action === "return" && !list.responsibleUserId
+			? { status: "formed" as const, department: "skm" as const }
+			: transitionTarget(input, list.status);
 	if (target.status === list.status && input.action === "move") return { id: list.id, status: list.status };
 	const now = new Date();
 	const updateValues = {
@@ -813,26 +827,62 @@ export async function transitionKanbanTask(input: TransitionKanbanTaskInput, ses
 			.where(and(eq(priorityRoomLists.id, list.id), eq(priorityRoomLists.status, list.status)))
 			.returning({ id: priorityRoomLists.id, status: priorityRoomLists.status });
 		if (!updated) throw new Error("Карточка уже изменена. Обновите доску и повторите действие.");
-		if (input.action === "confirm") {
-			const mounted = await tx
-				.select({ cableId: cableListItems.cableId })
+		let returnedMarks: ReturnedMark[] | undefined;
+		if (input.action === "return") {
+			returnedMarks = await tx
+				.select({
+					id: cableListItems.id,
+					completedAt: cableListItems.completedAt,
+					completedByUserId: cableListItems.completedByUserId,
+				})
 				.from(cableListItems)
 				.where(and(eq(cableListItems.listId, list.id), eq(cableListItems.isCompleted, true)));
-			await markAcceptedCables(
-				tx,
-				mounted.map((item) => item.cableId),
-				session.id,
-				now
-			);
+			await tx
+				.update(cableListItems)
+				.set({ isCompleted: false, completedAt: null, completedByUserId: null })
+				.where(eq(cableListItems.listId, list.id));
+		}
+		if (target.status === "done") {
+			const [{ count }] = await tx
+				.select({ count: sql<number>`count(*)::int` })
+				.from(cableListItems)
+				.where(eq(cableListItems.listId, list.id));
+			const accepted = await acceptedItems(tx, list.id);
+			if (count !== accepted.length || (count > 0 && list.status !== "adjustment"))
+				throw new Error("Список нельзя завершить без приёмки каждого кабеля и передачи в наладку.");
+			if (accepted.some((item) => !item.commissioned))
+				throw new Error("Сначала отметьте наладку каждого принятого кабеля.");
+		}
+		let mountedCableIds: string[] | undefined;
+		if (input.action === "confirm") {
+			const mounted = await tx
+				.select({ cableId: cableListItems.cableId, isCompleted: cableListItems.isCompleted })
+				.from(cableListItems)
+				.where(eq(cableListItems.listId, list.id));
+			if (mounted.some((item) => !item.isCompleted))
+				throw new Error("Верните неотмеченные позиции на доработку перед приёмкой.");
+			mountedCableIds = mounted.map((item) => item.cableId);
+			if (!mountedCableIds.length) throw new Error("В списке нет отмеченных монтажником кабелей.");
+			await markAcceptedCables(tx, mountedCableIds, session.id, now);
 		}
 		const [event] = await tx
 			.insert(taskEvents)
 			.values({
 				listId: list.id,
 				eventType: input.action,
-				message: `${session.login}: ${stageTitles[list.status]} → ${stageTitles[target.status]}.`,
+				createdAt: sql`clock_timestamp()`,
+				message:
+					`${session.login}: ${stageTitles[list.status]} → ${stageTitles[target.status]}.` +
+					(input.action === "return" ? " Причина возврата — " + reason : ""),
 				actorUserId: session.id,
-				payload: { fromStatus: list.status, toStatus: target.status, action: input.action },
+				payload: {
+					fromStatus: list.status,
+					toStatus: target.status,
+					action: input.action,
+					mountedCableIds,
+					returnedMarks,
+					reason,
+				},
 			})
 			.returning({ id: taskEvents.id });
 		return { updated, event };
@@ -878,71 +928,117 @@ export async function updateTaskItemCompletion(input: UpdateTaskItemCompletionIn
 			.where(eq(priorityRoomLists.id, input.listId))
 			.for("update");
 		if (!list) throw new Error("Карточка Kanban не найдена.");
+		const ids = new Set(input.cableIds ?? [input.cableId]);
+		if (!ids.has(input.cableId)) throw new Error("Выбранная позиция отсутствует в пакете.");
+		if (input.stage === "commissioning") {
+			if (list.status !== "adjustment" || session.department !== "commissioning")
+				throw new Error("Отметку ставит наладчик на этапе наладки.");
+			const accepted = (await acceptedItems(db, input.listId)).filter((item) => ids.has(item.cableId));
+			if (accepted.length !== ids.size) throw new Error("Кабель не принят куратором в этом списке.");
+			const changes = accepted.filter((item) => item.commissioned !== input.isCompleted);
+			if (changes.length)
+				await db
+					.update(priorityRoomLists)
+					.set({ updatedAt: sql`clock_timestamp()` })
+					.where(eq(priorityRoomLists.id, input.listId));
+			for (let start = 0; start < changes.length; start += 500) {
+				await db.insert(taskEvents).values(
+					changes.slice(start, start + 500).map((item) => ({
+						listId: input.listId,
+						eventType: "item_commissioning",
+						actorUserId: session.id,
+						message:
+							session.login +
+							(input.isCompleted ? " подтвердил наладку кабеля." : " снял отметку наладки кабеля."),
+						payload: { approvalId: item.approvalId, cableId: item.cableId, ready: input.isCompleted },
+						createdAt: sql`clock_timestamp()`,
+					}))
+				);
+			}
+			return { id: input.cableId };
+		}
 		if (
 			session.role !== "super-admin" &&
 			(list.status !== "in_progress" || session.department !== "skm" || list.responsibleUserId !== session.id)
 		) {
 			throw new Error("Изменять позиции может только назначенный исполнитель СКМ.");
 		}
-		const now = new Date();
-		const [updated] = await db
-			.update(cableListItems)
-			.set({
-				isCompleted: input.isCompleted,
-				completedAt: input.isCompleted ? now : null,
-				completedByUserId: input.isCompleted ? session.id : null,
+		const items = await db
+			.select({
+				id: cableListItems.id,
+				cableId: cableListItems.cableId,
+				completed: cableListItems.isCompleted,
 			})
-			.where(and(eq(cableListItems.listId, input.listId), eq(cableListItems.cableId, input.cableId)))
-			.returning({ id: cableListItems.id });
-		if (!updated) throw new Error("Позиция не входит в этот список.");
-		await db.insert(taskEvents).values({
-			listId: input.listId,
-			eventType: "item_completion",
-			actorUserId: session.id,
-			message: `${session.login} ${input.isCompleted ? "отметил выполненной" : "снял выполнение с"} позиции.`,
-			payload: { cableId: input.cableId, isCompleted: input.isCompleted },
-		});
-		return updated;
+			.from(cableListItems)
+			.where(and(eq(cableListItems.listId, input.listId), inArray(cableListItems.cableId, [...ids])));
+		const first = items.find((item) => item.cableId === input.cableId);
+		if (!first || items.length !== ids.size) throw new Error("Позиция не входит в этот список.");
+		const changes = items.filter((item) => item.completed !== input.isCompleted);
+		const now = new Date();
+		for (let start = 0; start < changes.length; start += 500) {
+			const batch = changes.slice(start, start + 500);
+			await db
+				.update(cableListItems)
+				.set({
+					isCompleted: input.isCompleted,
+					completedAt: input.isCompleted ? now : null,
+					completedByUserId: input.isCompleted ? session.id : null,
+				})
+				.where(
+					inArray(
+						cableListItems.id,
+						batch.map((item) => item.id)
+					)
+				);
+			await db.insert(taskEvents).values(
+				batch.map((item) => ({
+					listId: input.listId,
+					eventType: "item_completion",
+					actorUserId: session.id,
+					message: `${session.login} ${input.isCompleted ? "отметил выполненной" : "снял выполнение с"} позиции.`,
+					payload: { cableId: item.cableId, isCompleted: input.isCompleted },
+					createdAt: sql`clock_timestamp()`,
+				}))
+			);
+		}
+		return { id: first.id };
 	});
 }
 
 export async function splitKanbanTask(input: SplitKanbanTaskInput, session: AuthSession) {
 	const db = getDb();
-	const [list] = await db
-		.select()
-		.from(priorityRoomLists)
-		.where(eq(priorityRoomLists.id, input.listId))
-		.limit(1);
-	if (!list) throw new Error("Карточка Kanban не найдена.");
-	if (
-		session.role !== "super-admin" &&
-		(list.status !== "curator_review" || !(session.department === "tai" || session.department === "curator"))
-	) {
-		throw new Error("Разделять список может только цех или куратор на этапе проверки.");
-	}
-	const items = await db.select().from(cableListItems).where(eq(cableListItems.listId, list.id));
-	const rejected = [...new Set(input.rejectedCableIds)];
-	if (!rejected.every((cableId) => items.some((item) => item.cableId === cableId))) {
-		throw new Error("В список разделения попала позиция из другой карточки.");
-	}
-	const accepted = items.filter((item) => !rejected.includes(item.cableId));
-	if (accepted.length === 0 || rejected.length === 0) {
-		throw new Error("Для разделения должны остаться и принятые, и возвращённые позиции.");
-	}
-	const now = new Date();
-	const [child] = await db.transaction(async (tx) => {
-		const [locked] = await tx
-			.select({ status: priorityRoomLists.status })
+	const reason = input.remark?.trim();
+	if (!reason || reason.length < 3) throw new Error("Укажите причину возврата.");
+	const rejectedSet = new Set(input.rejectedCableIds);
+	const rejected = [...rejectedSet];
+	const child = await db.transaction(async (tx) => {
+		const [list] = await tx
+			.select()
 			.from(priorityRoomLists)
-			.where(eq(priorityRoomLists.id, list.id))
+			.where(eq(priorityRoomLists.id, input.listId))
 			.for("update");
-		if (locked?.status !== list.status) throw new Error("Карточка уже изменена.");
-		await markAcceptedCables(
-			tx,
-			accepted.filter((item) => item.isCompleted).map((item) => item.cableId),
-			session.id,
-			now
-		);
+		if (!list) throw new Error("Карточка Kanban не найдена.");
+		if (
+			list.status !== "curator_review" ||
+			(session.role !== "super-admin" && session.department !== "tai" && session.department !== "curator")
+		) {
+			throw new Error("Разделять список может только цех или куратор на этапе проверки.");
+		}
+		const items = await tx
+			.select({ cableId: cableListItems.cableId, isCompleted: cableListItems.isCompleted })
+			.from(cableListItems)
+			.where(eq(cableListItems.listId, list.id));
+		const accepted = items.filter((item) => !rejectedSet.has(item.cableId));
+		if (accepted.length + rejected.length !== items.length)
+			throw new Error("В список разделения попала позиция из другой карточки.");
+		if (accepted.some((item) => !item.isCompleted))
+			throw new Error("Нельзя принять кабель без отметки монтажника. Верните его на доработку.");
+		if (accepted.length === 0 || rejected.length === 0) {
+			throw new Error("Для разделения должны остаться и принятые, и возвращённые позиции.");
+		}
+		const now = new Date();
+		const mountedCableIds = accepted.map((item) => item.cableId);
+		await markAcceptedCables(tx, mountedCableIds, session.id, now);
 		const [{ childCount }] = await tx
 			.select({ childCount: sql<number>`count(*)::int` })
 			.from(priorityRoomLists)
@@ -963,6 +1059,7 @@ export async function splitKanbanTask(input: SplitKanbanTaskInput, session: Auth
 				senderDepartment: list.senderDepartment,
 				recipientDepartment: "commissioning",
 				status: "adjustment",
+				verifiedAt: now,
 				statusUpdatedByUserId: session.id,
 				statusUpdatedAt: now,
 				importedByUserId: list.importedByUserId,
@@ -970,27 +1067,17 @@ export async function splitKanbanTask(input: SplitKanbanTaskInput, session: Auth
 				updatedAt: now,
 			})
 			.returning({ id: priorityRoomLists.id });
-		await tx.insert(cableListItems).values(
-			accepted.map((item) => ({
-				listId: created.id,
-				cableId: item.cableId,
-				sourceRowIndex: item.sourceRowIndex,
-				importedProgress: item.importedProgress,
-				isCompleted: item.isCompleted,
-				completedAt: item.completedAt,
-				completedByUserId: item.completedByUserId,
-				createdAt: now,
-			}))
-		);
-		await tx.delete(cableListItems).where(
-			and(
-				eq(cableListItems.listId, list.id),
-				inArray(
-					cableListItems.cableId,
-					accepted.map((item) => item.cableId)
-				)
-			)
-		);
+		for (let start = 0; start < mountedCableIds.length; start += 500) {
+			await tx
+				.update(cableListItems)
+				.set({ listId: created.id })
+				.where(
+					and(
+						eq(cableListItems.listId, list.id),
+						inArray(cableListItems.cableId, mountedCableIds.slice(start, start + 500))
+					)
+				);
+		}
 		await tx
 			.update(cableListItems)
 			.set({ isCompleted: false, completedAt: null, completedByUserId: null })
@@ -999,7 +1086,7 @@ export async function splitKanbanTask(input: SplitKanbanTaskInput, session: Auth
 			.update(priorityRoomLists)
 			.set({
 				roomCount: rejected.length,
-				status: "in_progress",
+				status: list.responsibleUserId ? "in_progress" : "formed",
 				recipientDepartment: "skm",
 				statusUpdatedByUserId: session.id,
 				statusUpdatedAt: now,
@@ -1010,33 +1097,35 @@ export async function splitKanbanTask(input: SplitKanbanTaskInput, session: Auth
 			{
 				listId: list.id,
 				eventType: "split",
-				message: `${session.login} вернул ${rejected.length} позиций на доработку и создал дочернюю часть.`,
+				message: `${session.login} вернул ${rejected.length} позиций на доработку. Причина — ${reason}`,
 				actorUserId: session.id,
-				payload: { childListId: created.id, rejectedCableIds: rejected },
-				createdAt: now,
+				payload: { childListId: created.id, rejectedCableIds: rejected, reason },
+				createdAt: sql`clock_timestamp()`,
 			},
 			{
 				listId: created.id,
 				eventType: "split_created",
 				message: `${session.login} принял ${accepted.length} позиций из карточки ${list.taskCode || list.id.slice(0, 8)}.`,
 				actorUserId: session.id,
-				payload: { parentListId: list.id, acceptedCableIds: accepted.map((item) => item.cableId) },
-				createdAt: now,
+				payload: {
+					parentListId: list.id,
+					acceptedCableIds: mountedCableIds,
+					mountedCableIds,
+				},
+				createdAt: sql`clock_timestamp()`,
 			},
 		]);
-		return [created];
+		return created;
 	});
-	if (input.remark) {
-		await createKanbanRemark(
-			{
-				listId: list.id,
-				cableIds: rejected,
-				content: input.remark,
-				assignedDepartment: "skm",
-			},
-			session
-		);
-	}
+	await createKanbanRemark(
+		{
+			listId: input.listId,
+			cableIds: rejected,
+			content: reason,
+			assignedDepartment: "skm",
+		},
+		session
+	);
 	await addDepartmentNotifications(
 		"commissioning",
 		child.id,
@@ -1050,33 +1139,48 @@ export async function splitKanbanTask(input: SplitKanbanTaskInput, session: Auth
 
 export async function revertKanbanTaskEvent(input: RevertKanbanTaskEventInput, session: AuthSession) {
 	if (session.role !== "super-admin") throw new Error("Отменять действия может только администратор.");
-	const db = getDb();
-	const [event] = await db
-		.select()
-		.from(taskEvents)
-		.where(and(eq(taskEvents.id, input.eventId), eq(taskEvents.listId, input.listId)))
-		.limit(1);
-	if (!event || event.revertedAt) throw new Error("Действие недоступно для отмены.");
-	const payload = event.payload as {
-		fromStatus?: PriorityListKanbanStatus;
-		toStatus?: PriorityListKanbanStatus;
-	};
-	if (!payload.fromStatus || !payload.toStatus) throw new Error("Можно отменить только переход карточки.");
-	const [list] = await db
-		.select()
-		.from(priorityRoomLists)
-		.where(eq(priorityRoomLists.id, input.listId))
-		.limit(1);
-	if (!list || list.status !== payload.toStatus) {
-		throw new Error("Переход уже перекрыт последующим действием и не может быть отменён точечно.");
-	}
-	const now = new Date();
-	await db.transaction(async (tx) => {
+	return getDb().transaction(async (tx) => {
+		const [list] = await tx
+			.select({ status: priorityRoomLists.status })
+			.from(priorityRoomLists)
+			.where(eq(priorityRoomLists.id, input.listId))
+			.for("update");
+		const [event] = await tx
+			.select()
+			.from(taskEvents)
+			.where(and(eq(taskEvents.id, input.eventId), eq(taskEvents.listId, input.listId)))
+			.limit(1);
+		if (!event || event.revertedAt) throw new Error("Действие недоступно для отмены.");
+		const payload = event.payload as {
+			fromStatus?: PriorityListKanbanStatus;
+			toStatus?: PriorityListKanbanStatus;
+		};
+		if (!payload.fromStatus || !payload.toStatus || event.eventType === "revert")
+			throw new Error("Можно отменить только переход карточки.");
+		const [superseded] = await tx.execute(sql`
+			select 1 from task_events e join task_events target on target.id=${event.id}
+			where e.list_id=target.list_id and e.created_at > target.created_at and e.reverted_at is null
+			and (e.event_type in ('move','accept','complete','confirm','return','split','mounted_handoff','item_completion','historical_commissioning')
+				or (target.event_type <> 'confirm' and e.event_type='item_commissioning'))
+			limit 1`);
+		if (!list || list.status !== payload.toStatus || superseded) {
+			throw new Error("Переход уже перекрыт последующим действием и не может быть отменён точечно.");
+		}
+		if (event.eventType === "return" && Array.isArray(event.payload.returnedMarks)) {
+			await tx.execute(sql`
+				update cable_list_items i set is_completed=true, completed_at=m."completedAt", completed_by_user_id=u.id
+				from task_events e cross join lateral jsonb_to_recordset(e.payload->'returnedMarks')
+					as m(id uuid,"completedAt" timestamptz,"completedByUserId" uuid)
+				left join users u on u.id=m."completedByUserId"
+				where e.id=${event.id} and i.list_id=e.list_id and i.id=m.id
+			`);
+		}
+		const now = new Date();
 		await tx
 			.update(priorityRoomLists)
 			.set({
-				status: payload.fromStatus!,
-				recipientDepartment: stageRecipient[payload.fromStatus!],
+				status: payload.fromStatus,
+				recipientDepartment: stageRecipient[payload.fromStatus],
 				statusUpdatedByUserId: session.id,
 				statusUpdatedAt: now,
 				updatedAt: now,
@@ -1094,8 +1198,8 @@ export async function revertKanbanTaskEvent(input: RevertKanbanTaskEventInput, s
 			payload: { revertedEventId: event.id, fromStatus: payload.toStatus, toStatus: payload.fromStatus },
 			createdAt: now,
 		});
+		return { id: input.listId, status: payload.fromStatus };
 	});
-	return { id: input.listId, status: payload.fromStatus };
 }
 
 export async function createTaskComment(input: CreateTaskCommentInput, session: AuthSession) {
@@ -1276,7 +1380,8 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 	const [list] = await db.select().from(priorityRoomLists).where(eq(priorityRoomLists.id, listId)).limit(1);
 	if (!list) throw new Error("Карточка Kanban не найдена.");
 
-	const [items, comments, events, taskRemarks, children] = await Promise.all([
+	const [accepted, items, comments, events, taskRemarks, children] = await Promise.all([
+		acceptedItems(db, listId),
 		db
 			.select({
 				id: cableListItems.id,
@@ -1305,22 +1410,37 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 			.innerJoin(users, eq(users.id, taskComments.createdByUserId))
 			.where(eq(taskComments.listId, listId))
 			.orderBy(asc(taskComments.createdAt)),
-		session?.role === "super-admin"
-			? db
-					.select({
-						id: taskEvents.id,
-						eventType: taskEvents.eventType,
-						message: taskEvents.message,
-						payload: taskEvents.payload,
-						revertedAt: taskEvents.revertedAt,
-						createdAt: taskEvents.createdAt,
-						login: users.login,
-					})
-					.from(taskEvents)
-					.leftJoin(users, eq(users.id, taskEvents.actorUserId))
-					.where(eq(taskEvents.listId, listId))
-					.orderBy(asc(taskEvents.createdAt))
-			: Promise.resolve([]),
+		db
+			.select({
+				id: taskEvents.id,
+				eventType: taskEvents.eventType,
+				message: taskEvents.message,
+				payload:
+					session?.role === "super-admin" ? taskEvents.payload : sql<Record<string, unknown>>`'{}'::jsonb`,
+				revertedAt: taskEvents.revertedAt,
+				createdAt: taskEvents.createdAt,
+				login: users.login,
+			})
+			.from(taskEvents)
+			.leftJoin(users, eq(users.id, taskEvents.actorUserId))
+			.where(
+				and(
+					eq(taskEvents.listId, listId),
+					session?.role === "super-admin"
+						? undefined
+						: inArray(taskEvents.eventType, [
+								"complete",
+								"mounted_handoff",
+								"confirm",
+								"return",
+								"split",
+								"split_created",
+								"historical_commissioning",
+								"item_commissioning",
+							])
+				)
+			)
+			.orderBy(asc(taskEvents.createdAt)),
 		db
 			.select()
 			.from(remarks)
@@ -1384,6 +1504,12 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 				)
 				.orderBy(desc(importSnapshots.createdAt), asc(importedCableRows.sourceRowIndex))
 		: [];
+	const itemStatus = new Map(
+		accepted.map((item) => [
+			item.cableId,
+			item.commissioned ? ("commissioned" as const) : ("mounted" as const),
+		])
+	);
 	const locations = new Map<string, (typeof metadata)[number]>();
 	for (const entry of metadata) {
 		if (!entry.cableId) continue;
@@ -1405,6 +1531,7 @@ export async function getKanbanTaskData(listId: string, session?: AuthSession) {
 			const location = locations.get(item.cableId);
 			return {
 				...item,
+				installationStatus: itemStatus.get(item.cableId),
 				room: location?.room || item.fromRoom,
 				level: location?.level || "",
 				levelOrder: location?.levelOrder ?? Number.MIN_SAFE_INTEGER,
