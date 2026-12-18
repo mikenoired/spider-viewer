@@ -308,3 +308,130 @@
 @media (update: slow), (prefers-reduced-motion: reduce) {
   :root { --glass-filter: none; }
 }
+
+.login-welcome {
+  --login-surface: color-mix(in oklab, var(--background) 95%, var(--chart-3));
+  --login-accent: color-mix(in oklab, var(--chart-2) 53%, var(--chart-3));
+  --login-line: color-mix(in oklab, var(--chart-3) 68%, var(--background));
+  --login-light: oklch(0.61 0.125 210);
+  --ring: var(--login-accent);
+  --input: color-mix(in oklab, var(--foreground) 53%, var(--card));
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+  padding: clamp(1.25rem, 3vw, 3rem) 6vw;
+  background:
+    radial-gradient(ellipse 52% 64% at 73% 50%, color-mix(in oklab, var(--login-light) 14%, transparent), transparent),
+    linear-gradient(110deg, var(--background), var(--login-surface));
+}
+
+.dark .login-welcome {
+  --login-surface: oklch(0.235 0.034 234);
+  --login-accent: oklch(0.81 0.105 192);
+  --login-line: oklch(0.72 0.085 222);
+  --login-light: oklch(0.89 0.113 196);
+  --card: color-mix(in oklab, var(--login-surface) 85%, var(--background));
+}
+
+.login-content {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 25rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 5vw;
+  width: min(100%, 76rem);
+  margin: auto;
+  padding: 2rem 0 4rem;
+}
+
+.login-panel {
+  width: 100%;
+  max-width: 24rem;
+  justify-self: center;
+}
+
+.login-panel h1 {
+  font-size: clamp(1.875rem, 4.65vw, 2.75rem);
+  line-height: 1.12;
+}
+
+.login-panel button[type="submit"] {
+  color: var(--background);
+  background: var(--login-accent);
+}
+
+.login-panel button[type="submit"]:hover {
+  background: color-mix(in oklab, var(--login-accent) 87%, var(--foreground));
+}
+
+.login-welcome :is(button, input):focus-visible {
+  outline: 2px solid var(--login-accent);
+  outline-offset: 3px;
+}
+
+.login-floors {
+  width: 100%;
+  max-height: max(18rem, 100svh - 15rem);
+  color: var(--login-line);
+  pointer-events: none;
+  justify-self: center;
+}
+
+.login-lit-floor {
+  color: var(--login-light);
+  filter: drop-shadow(0 0 5px color-mix(in oklab, currentColor 65%, transparent));
+}
+
+@media (width < 56rem) {
+  .login-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    align-content: center;
+    padding: 1.5rem 0;
+  }
+
+  .login-floors {
+    grid-row: 1;
+    height: clamp(7rem, min(24svh, 100svh - 34rem), 15rem);
+  }
+
+  .login-panel h1 {
+    font-size: clamp(1.75rem, 9vw, 2.5rem);
+  }
+}
+
+@media (width < 56rem) and (height < 41rem) {
+  .login-floors {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:active-view-transition-type(login) .login-floors {
+    view-transition-name: login-floors;
+  }
+
+  :root:active-view-transition-type(login)::view-transition-old(login-floors) {
+    animation: login-expand 480ms ease-out both;
+  }
+
+  :root:active-view-transition-type(login)::view-transition-old(root) {
+    animation: login-depart 480ms ease-out both;
+  }
+
+  :root:active-view-transition-type(login)::view-transition-new(root) {
+    animation: login-arrive 480ms ease-out both;
+  }
+
+  @keyframes login-expand {
+    to { opacity: 0; transform: scale(1.15); }
+  }
+
+  @keyframes login-depart {
+    to { opacity: 0; }
+  }
+
+  @keyframes login-arrive {
+    from { opacity: 0; transform: scale(0.99); }
+  }
+}
