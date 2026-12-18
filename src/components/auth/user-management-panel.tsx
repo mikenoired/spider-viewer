@@ -458,12 +458,12 @@ export function UserManagementPanel({
 			<div>
 				<div>
 					<Tabs defaultValue={data.pending.length > 0 ? "pending" : "active"}>
-						<div className="flex flex-col gap-3 sm:flex-row items-center justify-between">
-							<div className="flex gap-4 items-center">
+						<div className="flex flex-col items-center justify-between gap-3 md:flex-row md:flex-wrap">
+							<div className="flex min-w-0 max-w-full flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:gap-4">
 								<div className="flex flex-col gap-1">
 									<CardTitle>Управление доступом</CardTitle>
 								</div>
-								<TabsList>
+								<TabsList className="max-w-full pointer-coarse:min-h-[51px] pointer-coarse:[&_[role=tab]]:min-h-11">
 									<TabsTrigger value="pending">Ожидают</TabsTrigger>
 									<TabsTrigger value="active">Активные</TabsTrigger>
 									<TabsTrigger value="rejected">Отклонённые</TabsTrigger>
@@ -521,7 +521,7 @@ export function UserManagementPanel({
 									const isLastSuperAdmin = user.role === "super-admin" && superAdminCount <= 1;
 
 									return (
-										<div className="flex items-center justify-end gap-2">
+										<div className="flex items-center justify-end gap-2 pointer-coarse:[&_button]:min-w-11">
 											<select
 												aria-label={`Подразделение ${user.login}`}
 												className="h-8 rounded-md border bg-background px-2 text-xs"

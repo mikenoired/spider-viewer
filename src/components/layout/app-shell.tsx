@@ -45,6 +45,7 @@ import {
 	SidebarProvider,
 	SidebarTrigger,
 } from "@/components/ui/sidebar";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import type { AuthSession } from "@/lib/auth/shared";
 import { canManageUsers, canUploadSnapshot, canViewAudit, PROJECT_NAME, roleLabels } from "@/lib/auth/shared";
 import { getComplaintCount } from "@/lib/complaints/functions";
@@ -74,6 +75,9 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	const pathname = useRouterState({
 		select: (state) => state.location.pathname,
 	});
+	const isHome = pathname === "/app" || pathname === "/app/";
+	const tablet = useMediaQuery("(min-width: 48rem) and (max-width: 79.999rem)");
+	const [menuOverride, setMenuOverride] = useState<{ tablet: boolean; open: boolean }>();
 	const isDatabase = pathname === "/app/database" || pathname === "/app/database/";
 	const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
 	const [complaintCount, setComplaintCount] = useState<number | null>(0);
@@ -112,24 +116,35 @@ export function AppShell({ children, user }: { children: React.ReactNode; user: 
 	}, [user]);
 
 	return (
-		<SidebarProvider>
+		<SidebarProvider
+			open={menuOverride?.tablet === tablet ? menuOverride.open : !tablet}
+			onOpenChange={(open) => setMenuOverride({ tablet, open })}>
 			<AppSidebar pathname={pathname} user={user} complaintCount={complaintCount} />
-			<SidebarInset className="h-svh min-w-0 overflow-hidden [--app-shell-header-height:0rem] [--app-shell-content-padding:0rem]">
-				<header className="flex shrink-0 items-center gap-2 border-b bg-background px-2 pb-2 pt-[env(safe-area-inset-top)] transition-[opacity,transform] duration-200 ease-out md:hidden">
+			<SidebarInset className="relative h-dvh min-w-0 overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)] [--app-shell-header-height:0rem] [--app-shell-content-padding:0rem]">
+				<header
+					className={cn(
+						"flex shrink-0 items-center gap-2 md:hidden",
+						isHome
+							? "absolute top-[calc(env(safe-area-inset-top)+.25rem)] left-[env(safe-area-inset-left)] z-30"
+							: "border-b bg-background px-2"
+					)}>
 					<Button
 						type="button"
 						variant="ghost"
 						size="icon-sm"
+						className="size-11"
 						onClick={() => setMobileNavigationOpen(true)}
 						aria-label="Открыть навигацию">
 						<PanelLeftIcon />
 					</Button>
-					<div className="min-w-0 flex-1 text-sm font-medium">{getPageTitle(pathname)}</div>
+					<div className={isHome ? "sr-only" : "min-w-0 flex-1 text-sm font-medium"}>
+						{getPageTitle(pathname)}
+					</div>
 				</header>
 				<div
 					className={cn(
 						"flex min-h-0 min-w-0 flex-1 flex-col",
-						isDatabase ? "overflow-hidden" : "overflow-auto pt-4"
+						isDatabase ? "overflow-hidden" : isHome ? "overflow-auto min-[80rem]:pt-4" : "overflow-auto pt-4"
 					)}>
 					{children}
 				</div>

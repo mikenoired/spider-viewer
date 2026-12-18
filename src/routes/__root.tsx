@@ -1,6 +1,7 @@
 import { TanStackDevtools } from "@tanstack/react-devtools";
 import { createRootRouteWithContext, HeadContent, Scripts } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
+import { useEffect } from "react";
 
 import { getCurrentSession } from "@/lib/auth/auth.functions";
 import type { AuthSession } from "@/lib/auth/shared";
@@ -26,7 +27,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 			{
 				name: "viewport",
 				content:
-					"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover",
+					"width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes, viewport-fit=cover, interactive-widget=resizes-content",
 			},
 			{
 				title: PROJECT_NAME,
@@ -47,6 +48,24 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+	useEffect(() => {
+		const viewport = window.visualViewport;
+		if (!viewport) return;
+		const root = document.documentElement;
+		const update = () => {
+			root.style.setProperty("--app-visual-height", viewport.height + "px");
+			root.style.setProperty("--app-visual-top", viewport.offsetTop + "px");
+		};
+		update();
+		viewport.addEventListener("resize", update);
+		viewport.addEventListener("scroll", update);
+		return () => {
+			viewport.removeEventListener("resize", update);
+			viewport.removeEventListener("scroll", update);
+			root.style.removeProperty("--app-visual-height");
+			root.style.removeProperty("--app-visual-top");
+		};
+	}, []);
 	return (
 		<html lang="ru" suppressHydrationWarning>
 			<head>

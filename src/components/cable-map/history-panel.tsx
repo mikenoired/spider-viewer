@@ -277,20 +277,23 @@ export function HistoryPanel({
 	}
 
 	return (
-		<Card className="border-none rounded-none bg-transparent ring-0 px-0 py-0 flex-1">
+		<Card className="border-none rounded-none bg-transparent ring-0 px-0 py-0 min-w-0 flex-auto shrink-0">
 			<CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-				<div className="flex justify-end w-full gap-2">
+				<div className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
 					<Popover>
 						<PopoverTrigger asChild>
 							<Button
 								type="button"
 								variant="outline"
-								className="h-10 w-full justify-between sm:h-8 sm:w-auto sm:justify-center">
+								className="col-span-2 h-auto min-h-10 w-full justify-between whitespace-normal sm:min-h-8 sm:w-auto sm:justify-center">
 								<CalendarDaysIcon data-icon="inline-start" />
 								{formatRangeLabel(range)}
 							</Button>
 						</PopoverTrigger>
-						<PopoverContent align="end" className="w-[min(44rem,calc(100vw-2rem))]">
+						<PopoverContent
+							align="end"
+							collisionPadding={8}
+							className="max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-2rem))] overflow-auto overscroll-contain md:w-[min(44rem,calc(100vw-2rem))]">
 							<PopoverHeader>
 								<PopoverTitle>Диапазон дат</PopoverTitle>
 							</PopoverHeader>
@@ -299,7 +302,7 @@ export function HistoryPanel({
 								numberOfMonths={isCompact ? 1 : 2}
 								selected={range}
 								onSelect={(value) => setRange(value ?? createTodayRange())}
-								className="w-full"
+								className="w-full pointer-coarse:[--cell-size:min(2.75rem,calc((100vw-4.5rem)/7))]"
 							/>
 						</PopoverContent>
 					</Popover>
@@ -340,7 +343,7 @@ export function HistoryPanel({
 						type="button"
 						onClick={handleExport}
 						disabled={exporting}
-						className="h-10 w-full sm:h-8 sm:w-auto">
+						className="col-span-2 h-10 w-full sm:h-8 sm:w-auto">
 						{exporting ? (
 							<LoaderCircleIcon data-icon="inline-start" className="animate-spin" />
 						) : (
@@ -383,7 +386,7 @@ export function HistoryPanel({
 							sortedEntries.map((entry) => (
 								<TableRow
 									key={entry.id}
-									className="block rounded-lg border sm:table-row sm:rounded-none sm:border-x-0">
+									className="block rounded-lg border max-sm:wrap-anywhere sm:table-row sm:rounded-none sm:border-x-0">
 									<TableCell
 										className="flex items-start justify-between gap-4 whitespace-normal px-3 py-2 before:text-xs before:font-medium before:text-muted-foreground before:content-[attr(data-label)] sm:table-cell sm:p-2 sm:before:hidden"
 										data-label="Изменено">

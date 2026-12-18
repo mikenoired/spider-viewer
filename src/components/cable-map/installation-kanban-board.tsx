@@ -277,7 +277,7 @@ const ListCard = memo(function ListCard({
 							type="button"
 							size="sm"
 							variant="outline"
-							className="h-auto min-h-9 max-w-full justify-start py-1.5 text-left leading-tight whitespace-normal wrap-break-word"
+							className="h-auto min-h-9 pointer-coarse:min-h-11 max-w-full justify-start py-1.5 text-left leading-tight whitespace-normal wrap-break-word"
 							disabled={pending}
 							onClick={() => onTransition(list, item.action, item.status)}>
 							{pending ? <LoaderCircleIcon className="animate-spin" /> : null}
@@ -291,7 +291,7 @@ const ListCard = memo(function ListCard({
 									type="button"
 									size="sm"
 									variant="outline"
-									className="h-auto min-h-9 w-full justify-between text-left whitespace-normal">
+									className="h-auto min-h-9 pointer-coarse:min-h-11 w-full justify-between text-left whitespace-normal">
 									<span>
 										{session.role === "super-admin" ? "Переместить в другой столбец" : "Завершить наладку"}
 									</span>
@@ -469,7 +469,7 @@ function TaskDialog({
 
 	return (
 		<Dialog open onOpenChange={(open) => !open && onClose()}>
-			<DialogContent className="max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-none grid-cols-1 overflow-y-auto wrap-anywhere sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)] lg:max-w-5xl xl:max-w-6xl">
+			<DialogContent className="sm:max-w-none lg:max-w-5xl xl:max-w-6xl">
 				<DialogHeader>
 					<DialogTitle className="pr-8">{getDisplayFileName(list.fileName)}</DialogTitle>
 					<DialogDescription>
@@ -515,6 +515,7 @@ function TaskDialog({
 										type="button"
 										size="sm"
 										variant="outline"
+										className="h-auto max-w-full py-1.5 whitespace-normal"
 										disabled={pending}
 										onClick={() => void setItemCompleted(remaining[0], true, remaining)}>
 										Отметить наладку всех принятых ({remaining.length})
@@ -542,7 +543,7 @@ function TaskDialog({
 								</p>
 								<div className="max-h-40 overflow-auto text-sm">
 									{task.items.map((item) => (
-										<label key={item.id} className="flex items-center gap-2 py-1">
+										<label key={item.id} className="flex items-center gap-2 py-1 pointer-coarse:min-h-11">
 											<input
 												type="checkbox"
 												disabled={pending}
@@ -561,7 +562,7 @@ function TaskDialog({
 									))}
 								</div>
 								<textarea
-									className="min-h-16 rounded-md border bg-background p-2"
+									className="min-h-16 min-w-0 rounded-md border bg-background p-2"
 									value={reason}
 									required
 									minLength={3}
@@ -583,7 +584,7 @@ function TaskDialog({
 						<section className="grid gap-2">
 							<h3 className="font-medium">Комментарий</h3>
 							<textarea
-								className="min-h-20 rounded-md border bg-background p-2"
+								className="min-h-20 min-w-0 rounded-md border bg-background p-2"
 								value={comment}
 								onChange={(event) => setComment(event.target.value)}
 								placeholder="Напишите комментарий к списку"
@@ -605,7 +606,7 @@ function TaskDialog({
 						<section className="grid gap-2">
 							<h3 className="font-medium">Новое замечание</h3>
 							<textarea
-								className="min-h-20 rounded-md border bg-background p-2"
+								className="min-h-20 min-w-0 rounded-md border bg-background p-2"
 								value={remark}
 								onChange={(event) => setRemark(event.target.value)}
 								placeholder="Опишите проблему"
@@ -613,14 +614,14 @@ function TaskDialog({
 							<label className="grid gap-1 text-sm">
 								<span>Комментарий к замечанию (необязательно)</span>
 								<textarea
-									className="min-h-16 rounded-md border bg-background p-2"
+									className="min-h-16 min-w-0 rounded-md border bg-background p-2"
 									maxLength={4000}
 									value={remarkComment}
 									onChange={(event) => setRemarkComment(event.target.value)}
 								/>
 							</label>
 							<div className="grid gap-2 sm:grid-cols-3">
-								<label className="flex items-center gap-2 text-sm">
+								<label className="flex items-center gap-2 text-sm pointer-coarse:min-h-11">
 									<input
 										type="checkbox"
 										checked={applyToAll}
@@ -630,6 +631,7 @@ function TaskDialog({
 								</label>
 								<select
 									className="h-9 min-w-0 rounded-md border bg-background px-2"
+									aria-label="Подразделение для замечания"
 									value={department}
 									onChange={(event) => setDepartment(event.target.value as UserDepartment)}>
 									{departments.map((item) => (
@@ -640,6 +642,7 @@ function TaskDialog({
 								</select>
 								<select
 									className="h-9 min-w-0 rounded-md border bg-background px-2"
+									aria-label="Получатель замечания"
 									value={assignedUserId}
 									onChange={(event) => setAssignedUserId(event.target.value)}>
 									<option value="">Всем подразделениям</option>
@@ -655,7 +658,9 @@ function TaskDialog({
 							<div className="max-h-32 overflow-auto rounded border p-2 text-sm">
 								<div className="mb-1 text-muted-foreground">Позиции замечания (можно несколько):</div>
 								{task.items.map((item) => (
-									<label key={item.cableId} className="inline-flex max-w-full items-center gap-1 py-1 pr-3">
+									<label
+										key={item.cableId}
+										className="inline-flex max-w-full items-center gap-1 py-1 pr-3 pointer-coarse:min-h-11">
 										<input
 											type="checkbox"
 											disabled={applyToAll}
@@ -770,19 +775,21 @@ function CableGroups({
 				.sort((a, b) => b[1].order - a[1].order || a[0].localeCompare(b[0], "ru"))
 				.map(([level, floor]) => (
 					<details key={level} className="border-b px-2 py-1">
-						<summary className="cursor-pointer">
+						<summary className="cursor-pointer pointer-coarse:min-h-11 pointer-coarse:py-2">
 							Этаж {level} · {floor.rooms.size} помещ.
 						</summary>
 						{[...floor.rooms]
 							.sort(([a], [b]) => a.localeCompare(b, "ru", { numeric: true }))
 							.map(([room, cables]) => (
 								<details key={room} className="ml-3 py-1">
-									<summary className="cursor-pointer">
+									<summary className="cursor-pointer pointer-coarse:min-h-11 pointer-coarse:py-2">
 										Помещение {room} · {cables.length} каб.
 									</summary>
 									<ul className="pl-4">
 										{cables.map((item) => (
-											<li key={item.id} className="flex flex-wrap gap-2 border-b py-1 text-sm">
+											<li
+												key={item.id}
+												className="flex flex-wrap items-center gap-2 border-b py-1 text-sm pointer-coarse:[&_input]:size-11">
 												{commissioning && item.installationStatus ? (
 													<input
 														type="checkbox"
@@ -832,7 +839,7 @@ function ZoneConnections({ connections }: { connections: ZoneConnectionView[] })
 					<NetworkIcon aria-hidden="true" />
 				</Button>
 			</DialogTrigger>
-			<DialogContent className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto sm:max-w-xl">
+			<DialogContent className="sm:max-w-xl">
 				<DialogHeader className="pr-8">
 					<DialogTitle>Связи между зонами</DialogTitle>
 					<DialogDescription>Направление связей и количество кабелей</DialogDescription>
@@ -882,7 +889,7 @@ export function KanbanHeader({
 	}, []);
 
 	return (
-		<div className="ml-auto flex items-center gap-3">
+		<div className="ml-auto flex items-center gap-2">
 			<div className="flex shrink-0 items-center gap-2">
 				{connections && <ZoneConnections connections={connections} />}
 				<DropdownMenu>
@@ -903,7 +910,7 @@ export function KanbanHeader({
 					</DropdownMenuTrigger>
 					<DropdownMenuContent
 						align="end"
-						className="max-h-80 w-[min(42rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] overflow-y-auto">
+						className="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] w-[min(42rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] overflow-y-auto">
 						<DropdownMenuLabel>Уведомления</DropdownMenuLabel>
 						<DropdownMenuSeparator />
 						{notifications.length === 0 ? (
@@ -1044,19 +1051,19 @@ export function InstallationKanbanBoard({
 		<>
 			<section
 				id="kanban"
-				className="flex h-full min-h-0 min-w-0 flex-col"
+				className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto"
 				aria-label="Канбан списков кабелей">
 				<div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-3">
 					<Input
 						type="search"
 						aria-label="Поиск по заданиям"
 						placeholder="Название, номер, файл или ответственный"
-						className="h-9 w-full sm:max-w-sm"
+						className="h-9 min-w-0 flex-[1_1_11rem] sm:max-w-sm"
 						value={search}
 						onChange={(event) => setSearch(event.target.value)}
 					/>
 					<select
-						className="h-9 rounded-md border bg-background px-3 text-sm"
+						className="h-9 min-w-0 max-w-full rounded-md border bg-background px-3 text-sm"
 						aria-label="Приоритет задания"
 						value={priority}
 						onChange={(event) => setPriority(event.target.value as typeof priority)}>
@@ -1080,10 +1087,12 @@ export function InstallationKanbanBoard({
 					) : null}
 				</div>
 
-				<div className="relative min-h-0 min-w-0 flex-1">
+				<div className="relative min-h-52 min-w-0 flex-1">
 					<div
 						ref={boardScroll}
 						onScroll={updateScrollEdges}
+						role="region"
+						aria-label="Столбцы канбана"
 						tabIndex={0}
 						className="h-full overflow-x-auto overflow-y-hidden overscroll-x-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
 						<div className="grid h-full min-w-[96rem] grid-cols-5 grid-rows-[minmax(0,1fr)] gap-4 px-4 pb-2">
