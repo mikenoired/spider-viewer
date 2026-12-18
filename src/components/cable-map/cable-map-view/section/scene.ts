@@ -16,7 +16,7 @@ import { makeFloor } from "./architecture";
 import { type Building, buildSection, type Floor, sectionView } from "./levels";
 import type { CableTrace } from "./trace";
 
-export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, priorities: HTMLDivElement) {
+export function createScene(canvas: HTMLCanvasElement, priorities: HTMLDivElement) {
 	const scene = new Scene();
 	const camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 320);
 	const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
@@ -74,44 +74,37 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 	const weights = pieces.map(() => 0);
 	const tracedFloors = new Set<string>();
 	let traceChanged = false;
+	const neutral = new Color(0x7799bf);
 	const amber = new Color(0xff9f40);
 	const green = new Color(0x10b981);
 	const meshes = new Map(pieces.map((p) => [p.name, p]));
 	const point = new Vector3();
-	// Project schematic room slots through the same transforms as the meshes.
-	// Draw on top so a cable remains visible even behind a wall.
-	function projectTrace() {
-		if (!trace) return;
-		const markers = overlay.querySelectorAll("circle");
-		const { stops } = trace;
-		let last = "",
-			solid = "",
-			gap = "",
-			markerIndex = 0;
-		stops.forEach(({ floor }, i) => {
-			if (!floor) return;
-			const mesh = meshes.get(floor.id)!;
-			const slot = i === 0 ? -1 : i === stops.length - 1 ? 1 : 0;
-			const x = slot * (floor.building === "unit" ? 9 : 6);
-			point
-				.set(x, Math.min(1.2, (floor.top - floor.mark) / 2), floor.building === "unit" ? 6 : 0)
-				.applyMatrix4(mesh.matrixWorld)
-				.project(camera);
-			const px = ((point.x + 1) * width) / 2,
-				py = ((1 - point.y) * height) / 2;
-			const marker = markers[markerIndex++];
-			marker?.setAttribute("cx", String(px));
-			marker?.setAttribute("cy", String(py));
-			const pointText = px + "," + py;
-			if (last) {
-				const segment = "M" + last + " L" + pointText;
-				if (stops[i - 1]?.floor) solid += segment;
-				else gap += segment;
-			}
-			last = pointText;
-		});
-		for (const line of overlay.querySelectorAll("path"))
-			line.setAttribute("d", line.classList.contains("gap") ? gap : solid);
+	// Normalized camera window, independent of the canvas pixel ratio and size.
+	let left = 0,
+		top = 0,
+		scale = 1;
+	function resetView() {
+		left = top = 0;
+		scale = 1;
+		camera.clearViewOffset();
+		canvas.parentElement?.removeAttribute("data-zoomed");
+		schedule();
+	}
+	function transform(factor: number, x: number, y: number, dx: number, dy: number) {
+		if (!visible || !width || !height) return;
+		const next = Math.min(4, Math.max(1, scale * factor));
+		if (next === 1) {
+			resetView();
+			return;
+		}
+		// Keep the same point under the midpoint of the two fingers.
+		const limit = 1 - 1 / next;
+		left = Math.max(0, Math.min(limit, left + ((x - dx) / scale - x / next) / width));
+		top = Math.max(0, Math.min(limit, top + ((y - dy) / scale - y / next) / height));
+		scale = next;
+		camera.setViewOffset(1, 1, left, top, 1 / scale, 1 / scale);
+		canvas.parentElement?.setAttribute("data-zoomed", "true");
+		schedule();
 	}
 
 	// Project each badge from the outer wall of its floor, keeping close elevations
@@ -147,7 +140,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 			const edge = Math.min(...markers.map((m) => m.distance));
 			let next = 0;
 			for (const [index, { badge, top, distance }] of markers.entries()) {
-				const offset = columns === 1 ? distance - 44 : edge - 44 * columns;
+				const offset =
+					Math.min(width / 2 - (catalogMode ? 42 : 0), columns === 1 ? distance : edge) - 44 * columns;
 				badge.style[side === "unit" ? "left" : "right"] =
 					Math.max(margin, offset) + (index % columns) * 44 + "px";
 				const limit = height - 16 - (markers.length - index - 1) * pitch;
@@ -165,7 +159,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 		angle += (yaw - angle) * t;
 		if (Math.abs(angle - yaw) < 0.001) angle = yaw;
 		let moving = angle !== yaw;
-		const tint = trace?.cable.installationStatus === "commissioned" ? green : amber;
+		const status = trace?.cable.installationStatus;
+		const tint = status === "commissioned" ? green : status === "mounted" ? amber : neutral;
 		unit.rotation.y = -0.28 + angle;
 		containment.rotation.y = 0.18 + angle;
 		for (const [i, piece] of pieces.entries()) {
@@ -187,7 +182,6 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 			const group = meshes.get(target.name)!.parent!;
 			target.matrixWorld.multiplyMatrices(group.matrixWorld, target.matrix);
 		}
-		projectTrace();
 		projectPriorities();
 		if (moving) schedule();
 	}
@@ -218,6 +212,7 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 	) {
 		const moved = catalogMode !== catalog || (catalog && (selected?.id !== floor?.id || center !== position));
 		if (!moved && selected?.id === floor?.id && rotation === yaw && focused === highlight) return;
+		if (catalogMode !== catalog) resetView();
 		selected = floor;
 		focused = highlight;
 		yaw = rotation;
@@ -250,6 +245,8 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 	resize();
 	return {
 		update,
+		transform,
+		resetView,
 		projectPriorities,
 		setVisible(next: boolean) {
 			if (next === visible) return;
@@ -277,10 +274,16 @@ export function createScene(canvas: HTMLCanvasElement, overlay: SVGSVGElement, p
 				trace = next;
 				return;
 			}
+			if (trace?.cable.id !== next?.cable.id) resetView();
 			trace = next;
 			traceChanged = true;
 			tracedFloors.clear();
-			for (const stop of trace?.stops ?? []) if (stop.floor) tracedFloors.add(stop.floor.id);
+			// Project data identifies floors, not XYZ coordinates along a cable.
+			for (const stop of trace?.stops ?? []) {
+				if (stop.floor && meshes.has(stop.floor.id)) tracedFloors.add(stop.floor.id);
+			}
+			if (trace) canvas.dataset.traceFloors = Array.from(tracedFloors).join(" ");
+			else delete canvas.dataset.traceFloors;
 			schedule();
 		},
 		pick(x: number, y: number) {

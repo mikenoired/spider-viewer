@@ -9,26 +9,31 @@ import { statusLabels } from "./progress";
 import type { CableTrace, TraceIndex } from "./trace";
 
 export function TracePanel({
+	query,
+	setQuery,
 	index,
 	trace,
 	onSelect,
 	priorityOnly,
 	visit,
 }: {
+	query: string;
+	setQuery: (value: string) => void;
 	priorityOnly: boolean;
 	index: TraceIndex;
 	trace?: CableTrace;
 	onSelect: (id: string) => void;
 	visit: (floor: Floor) => void;
 }) {
-	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
 
 	if (trace) {
 		const { stops, cable } = trace;
 		const unknown = stops.some((stop) => !stop.floor);
 		return (
-			<div className="trace-panel max-h-[28svh] flex-none overflow-auto px-4 py-2 text-sm">
+			<div
+				data-route-status={cable.installationStatus ?? "neutral"}
+				className="trace-panel max-h-[max(10rem,28dvh)] flex-none overflow-auto px-4 py-2 text-sm">
 				<div className="flex items-center gap-2">
 					<RouteIcon
 						className={cn(
@@ -54,7 +59,7 @@ export function TracePanel({
 						<XIcon />
 					</Button>
 				</div>
-				<div className="trace-stops my-1 text-[13px] wrap-anywhere [&_button]:max-w-full [&_button]:cursor-pointer [&_button]:py-1 [&_button]:font-medium [&_button]:text-(--ink) [&_button:disabled]:text-muted-foreground [&_button:enabled:hover]:underline">
+				<div className="trace-stops my-1 pointer-coarse:[&_button]:min-h-11 text-[13px] wrap-anywhere [&_button]:max-w-full [&_button]:cursor-pointer [&_button]:py-1 [&_button]:font-medium [&_button]:text-(--ink) [&_button:disabled]:text-muted-foreground [&_button:enabled:hover]:underline">
 					{stops.map(({ name, floor, zone }, i) => (
 						<span key={i}>
 							{i > 0 && " → "}
@@ -75,7 +80,8 @@ export function TracePanel({
 					))}
 				</div>
 				<p className="text-xs text-muted-foreground" role="status">
-					{unknown ? "Условный путь. Часть точек без привязки к этажу." : "Условный путь между помещениями"}
+					Координат трассы нет.{" "}
+					{unknown ? "Часть точек без привязки к этажу." : "Выделены известные помещения и этажи."}
 				</p>
 				{cable.route && (
 					<details className="mt-1 text-xs">
@@ -131,7 +137,7 @@ export function TracePanel({
 				/>
 			</label>
 			{open && (
-				<div className="trace-results scrollbar-soft absolute inset-x-2 top-full z-30 mt-1 max-h-[min(310px,38svh)] overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg [&_button]:w-full [&_button]:cursor-pointer [&_button]:px-3 [&_button]:py-2 [&_button]:text-left [&_button]:wrap-anywhere [&_button:disabled]:cursor-default [&_button:disabled]:opacity-70 [&_button:hover]:bg-muted">
+				<div className="trace-results scrollbar-soft absolute inset-x-2 top-full z-30 mt-1 max-h-[min(310px,40dvh)] overflow-y-auto overscroll-contain rounded-xl border bg-popover shadow-lg [&_button]:w-full [&_button]:cursor-pointer [&_button]:px-3 [&_button]:py-2 [&_button]:text-left [&_button]:wrap-anywhere [&_button:disabled]:cursor-default [&_button:disabled]:opacity-70 [&_button:hover]:bg-muted">
 					{matches.map((cable) => (
 						<button
 							type="button"

@@ -15,7 +15,7 @@ const loadingStyle =
 
 export function ModelView({
 	floors,
-	trace: requestedTrace,
+	trace,
 	active,
 	focused,
 	catalogMode,
@@ -41,9 +41,7 @@ export function ModelView({
 	blocked: boolean;
 }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
-	const overlay = useRef<SVGSVGElement>(null);
 	const badges = useRef<HTMLDivElement>(null);
-	const trace = requestedTrace?.cable.installationStatus ? requestedTrace : undefined;
 	const scroller = useRef<HTMLDivElement>(null);
 	const scene = useRef<ReturnType<typeof createScene> | null>(null);
 	const [angle, setAngle] = useState(0);
@@ -79,7 +77,7 @@ export function ModelView({
 				void import("./scene")
 					.then(({ createScene }) => {
 						if (!alive) return;
-						scene.current = createScene(target, overlay.current!, badges.current!);
+						scene.current = createScene(target, badges.current!);
 						setStatus("ready");
 					})
 					.catch(fail);
@@ -106,16 +104,55 @@ export function ModelView({
 	useLayoutEffect(() => {
 		scene.current?.projectPriorities();
 	}, [status, priority, visible]);
+	// A single swipe keeps native snap scrolling in the floor catalog. Only a
+	// pinch (or dragging a magnified overview) owns the touch sequence.
+	const dragged = useRef(false);
 	useEffect(() => {
-		if (!trace || status !== "ready" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-		const drawing = overlay.current
-			?.querySelector("[pathLength]")
-			?.animate?.([{ strokeDashoffset: "1" }, { strokeDashoffset: "0" }], {
-				duration: 520,
-				easing: "ease-out",
-			});
-		return () => drawing?.cancel();
-	}, [status, trace?.cable.id]);
+		const surface: HTMLElement | null = scroller.current ?? canvas.current;
+		if (!surface || blocked || !visible || status !== "ready") return;
+		let previous: { x: number; y: number; span: number } | undefined;
+		function position(touches: TouchList) {
+			const first = touches[0];
+			if (!first) return;
+			const second = touches[1] ?? first;
+			const rect = canvas.current!.getBoundingClientRect();
+			return {
+				x: (first.clientX + second.clientX) / 2 - rect.left,
+				y: (first.clientY + second.clientY) / 2 - rect.top,
+				span: Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY),
+			};
+		}
+		function start(event: TouchEvent) {
+			previous = position(event.touches);
+			dragged.current = event.touches.length > 1;
+		}
+		function move(event: TouchEvent) {
+			const current = position(event.touches);
+			if (!previous || !current || !event.cancelable) return;
+			if (!current.span && (catalogMode || !surface?.parentElement?.dataset.zoomed)) return;
+			const dx = current.x - previous.x,
+				dy = current.y - previous.y;
+			if (!dragged.current && Math.hypot(dx, dy) < 5) return;
+			event.preventDefault();
+			dragged.current = true;
+			const factor = previous.span && current.span ? current.span / previous.span : 1;
+			scene.current?.transform(factor, current.x, current.y, dx, dy);
+			previous = current;
+		}
+		function end(event: TouchEvent) {
+			previous = position(event.touches);
+		}
+		surface.addEventListener("touchstart", start, { passive: true });
+		surface.addEventListener("touchmove", move, { passive: false });
+		surface.addEventListener("touchend", end);
+		surface.addEventListener("touchcancel", end);
+		return () => {
+			surface.removeEventListener("touchstart", start);
+			surface.removeEventListener("touchmove", move);
+			surface.removeEventListener("touchend", end);
+			surface.removeEventListener("touchcancel", end);
+		};
+	}, [visible, blocked, status, catalogMode, !!active]);
 	useLayoutEffect(() => {
 		if (!visible) {
 			lastScrolled.current = null;
@@ -198,7 +235,10 @@ export function ModelView({
 	}
 	function click(event: React.MouseEvent<HTMLElement>) {
 		if (blocked || status !== "ready") return;
-		select(pick(event.currentTarget, event.clientX, event.clientY));
+		if (dragged.current && (event.nativeEvent as PointerEvent).pointerType === "touch") return;
+		const floor = pick(event.currentTarget, event.clientX, event.clientY);
+		if (pinned && (!floor || floor === active)) return;
+		select(floor);
 	}
 	function scrollFloors() {
 		const scroll = scroller.current;
@@ -214,7 +254,7 @@ export function ModelView({
 	}
 
 	return (
-		<div className="section-scene relative min-h-0 flex-1 [container-type:size]">
+		<div className="section-scene relative mb-12 min-h-0 flex-1 [container-type:size] data-zoomed:[&_.section-mark]:hidden data-zoomed:[&_.section-caption]:hidden data-zoomed:[&_.section-datum]:hidden">
 			{focused && active && status === "ready" && (
 				<div
 					className="section-datum pointer-events-none absolute inset-x-[8%] border-t border-dashed border-[color-mix(in_srgb,var(--ink)_47%,transparent)]"
@@ -224,14 +264,17 @@ export function ModelView({
 			)}
 			<canvas
 				ref={canvas}
-				className="block size-full drop-shadow-[0_11px_9px_#1f466038]"
+				data-installation-status={trace && (trace.cable.installationStatus ?? "neutral")}
+				className={cn(
+					trace && "section-trace",
+					"block size-full touch-pan-y drop-shadow-[0_11px_9px_#1f466038]"
+				)}
 				aria-hidden="true"
 				onPointerMove={move}
 				onPointerLeave={clearHover}
 				onPointerCancel={clearHover}
 				onClick={click}
 			/>
-			<CablePath ref={overlay} trace={trace} ready={status === "ready"} />
 			<FloorPriorityMarkers ref={badges} floors={floors} priority={priority} ready={status === "ready"} />
 			{status === "loading" && (
 				<span className={loadingStyle} role="status">
@@ -256,7 +299,7 @@ export function ModelView({
 							onPointerMove={move}
 							onPointerLeave={clearHover}
 							onPointerCancel={clearHover}
-							className="section-scroll no-scrollbar absolute inset-0 snap-y snap-mandatory overflow-y-auto overscroll-contain [touch-action:pan-y_pinch-zoom]"
+							className="section-scroll no-scrollbar absolute inset-0 snap-y snap-mandatory overflow-y-auto overscroll-contain touch-pan-y"
 							aria-label="Прокрутка этажей"
 							role="region"
 							tabIndex={0}
@@ -279,13 +322,13 @@ export function ModelView({
 								<button
 									type="button"
 									className={cn(
-										"section-mark absolute -translate-y-1/2 cursor-pointer rounded-[10px] px-1.5 py-[3px] text-[clamp(10px,1.44cqw,13px)] leading-[1.15] font-[570] focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition-[background-color,color,box-shadow] [[data-compact=true]_&]:text-[9px] @max-[560px]:hidden",
+										"section-mark absolute -translate-y-1/2 cursor-pointer rounded-[10px] px-1.5 py-[min(3px,0.24cqw,0.31cqh)] text-[clamp(9px,min(1.44cqw,2.4cqh),13px)] leading-[1.15] font-[570] focus-visible:outline-2 focus-visible:outline-offset-2 motion-safe:transition-[background-color,color,box-shadow] [[data-compact=true]_&]:text-[9px] @max-[560px]:hidden [@container_(height<390px)]:hidden",
 										"after:absolute after:top-1/2 after:w-[2cqw] after:border-t after:border-(--ink) after:opacity-27",
 										floor.building === "unit"
 											? "unit left-[1.5%] after:left-full"
 											: "containment right-[1.5%] after:right-full",
-										floor.mark === 24.6 && "-mt-2",
-										floor.mark === 24 && "mt-2",
+										floor.mark === 24.6 && "-mt-[min(8px,1.2cqw,1.55cqh)]",
+										floor.mark === 24 && "mt-[min(8px,1.2cqw,1.55cqh)]",
 										focused && active === floor ? selectedStyle : "hover:bg-card"
 									)}
 									aria-pressed={focused && floor === active}
@@ -309,13 +352,13 @@ export function ModelView({
 					{catalogMode && focused && active && (
 						<span
 							className={cn(
-								"section-focus pointer-events-none absolute top-[calc(50%-23px)] left-2.5 -translate-y-1/2 rounded-[10px] px-[9px] py-1.5 text-xs leading-[1.15] font-[570]",
+								"section-focus pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 rounded-[10px] px-[9px] py-1.5 text-xs leading-[1.15] font-[570]",
 								selectedStyle
 							)}>
 							{formatMark(active.mark)} м
 						</span>
 					)}
-					<div className="section-orbit text-foreground absolute right-3.5 bottom-0 flex items-center rounded-3xl border border-[#ffffff63] bg-(--glass) bg-[linear-gradient(155deg,#ffffff45,transparent_65%)] p-0.5 shadow-[0_4px_14px_#15375512,inset_0_1px_#ffffff42] backdrop-blur-[20px] backdrop-saturate-155 [[data-compact=true]_&]:right-2 [[data-compact=true]_&]:bottom-[3px] [&_button]:rounded-full">
+					<div className="section-orbit text-foreground absolute right-3.5 -bottom-11 flex items-center rounded-3xl border border-[#ffffff63] bg-(--glass) bg-[linear-gradient(155deg,#ffffff45,transparent_65%)] p-0.5 shadow-[0_4px_14px_#15375512,inset_0_1px_#ffffff42] backdrop-blur-[20px] backdrop-saturate-155 [[data-compact=true]_&]:right-2 [&_button]:rounded-full">
 						<Button
 							size="icon"
 							variant="ghost"
@@ -324,7 +367,14 @@ export function ModelView({
 							onClick={() => setAngle((a) => Math.max(-0.6, a - 0.2))}>
 							<ChevronLeftIcon />
 						</Button>
-						<Button size="icon" variant="ghost" aria-label="Исходный ракурс" onClick={() => setAngle(0)}>
+						<Button
+							size="icon"
+							variant="ghost"
+							aria-label="Исходный ракурс"
+							onClick={() => {
+								setAngle(0);
+								scene.current?.resetView();
+							}}>
 							<RotateCcwIcon />
 						</Button>
 						<Button
@@ -341,65 +391,6 @@ export function ModelView({
 		</div>
 	);
 }
-
-const CablePath = memo(function CablePath({
-	ref: overlay,
-	trace,
-	ready,
-}: {
-	ref: Ref<SVGSVGElement>;
-	trace?: CableTrace;
-	ready: boolean;
-}) {
-	const green = trace?.cable.installationStatus === "commissioned";
-	return (
-		<svg
-			ref={overlay}
-			className={cn(
-				"section-trace pointer-events-none absolute inset-0 size-full fill-none [stroke-linecap:round] [stroke-linejoin:round]",
-				(!ready || !trace) && "invisible"
-			)}
-			aria-hidden="true"
-			data-installation-status={trace?.cable.installationStatus}>
-			{trace && (
-				<g key={trace.cable.id}>
-					{[true, false].map((gap) => (
-						<g key={String(gap)} className={cn(gap && "[stroke-dasharray:6_5]")}>
-							<path
-								className={cn(
-									"trace-edge stroke-[6]",
-									gap && "gap",
-									green ? "stroke-[#063b20]" : "stroke-[#431a0a]"
-								)}
-							/>
-							<path
-								pathLength={gap ? undefined : 1}
-								className={cn(
-									"trace-line stroke-[3.5]",
-									gap ? "gap" : "[stroke-dasharray:1]",
-									green ? "stroke-emerald-500" : "stroke-[#ff922b]"
-								)}
-							/>
-						</g>
-					))}
-					{trace.stops.map(
-						(stop, i) =>
-							stop.floor && (
-								<circle
-									key={i}
-									r={i === 0 || i === trace.stops.length - 1 ? 5 : 3.5}
-									className={cn(
-										"stroke-2 stroke-white drop-shadow-[0_1px_3px_#371204b0]",
-										i === 0 ? "origin fill-[#251810]" : green ? "fill-emerald-600" : "fill-[#eb5800]"
-									)}
-								/>
-							)
-					)}
-				</g>
-			)}
-		</svg>
-	);
-});
 
 const FloorPriorityMarkers = memo(function FloorPriorityMarkers({
 	ref: badges,
