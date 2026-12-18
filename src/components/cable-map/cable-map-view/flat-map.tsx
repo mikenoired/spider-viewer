@@ -1,4 +1,4 @@
-import { MinusIcon, PlusIcon, RefreshCcwIcon, StarIcon } from "lucide-react";
+import { Maximize2Icon, MinusIcon, PlusIcon, RefreshCcwIcon, StarIcon } from "lucide-react";
 import { useContext, useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +27,9 @@ export function FlatMap({
 }: SectionProps & { data: DashboardData }) {
 	const [highlightedRoomId, setHighlightedRoomId] = useState<string | null>(null);
 	const selection = useContext(MapSelection);
+	const routeRoom = selection?.trace?.stops.find((stop) =>
+		stop.floor?.bands.some((band) => selection.activeLevels.has(band.level))
+	)?.roomId;
 	const boardMetrics = useMemo(() => buildBoardMetrics(levelBands), [levelBands]);
 	const {
 		viewportRef,
@@ -47,10 +50,15 @@ export function FlatMap({
 		handleViewportPointerUp,
 		handleViewportPointerCancel,
 		handleViewportLostPointerCapture,
-	} = useMapViewport(data.snapshot, levelBands.length, selection?.activeLevels.values().next().value);
+	} = useMapViewport(
+		data.snapshot,
+		levelBands.length,
+		selection?.activeLevels.values().next().value,
+		routeRoom
+	);
 
 	return (
-		<div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+		<div className="@container/plan relative flex min-h-0 min-w-0 flex-1 flex-col">
 			<div
 				ref={viewportRef}
 				onPointerDown={handleViewportPointerDown}
@@ -134,7 +142,7 @@ export function FlatMap({
 			<div
 				role="group"
 				aria-label="Масштаб карты"
-				className="absolute right-3 bottom-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-1.5 rounded-xl border bg-background p-1.5 shadow-sm">
+				className="z-20 mx-auto flex max-w-full shrink-0 flex-wrap items-center justify-center gap-1 @md/plan:absolute @md/plan:right-3 @md/plan:bottom-3 rounded-xl border bg-background p-0.5 shadow-sm @md/plan:p-1.5">
 				<div className="flex items-center gap-1 rounded-lg border border-border/80 bg-background/90 p-1">
 					<Button
 						type="button"
@@ -159,17 +167,19 @@ export function FlatMap({
 					</Button>
 				</div>
 
-				<Button type="button" variant="outline" onClick={fitMapToViewport}>
-					По ширине
+				<Button type="button" variant="outline" aria-label="По ширине" onClick={fitMapToViewport}>
+					<Maximize2Icon className="@md/plan:hidden" />
+					<span className="hidden @md/plan:inline">По ширине</span>
 				</Button>
 
 				<Button
 					type="button"
 					variant="outline"
+					aria-label="100%"
 					onClick={() => animateZoomTo(1)}
 					disabled={Math.abs(zoom - 1) < 0.001}>
 					<RefreshCcwIcon data-icon="inline-start" />
-					100%
+					<span className="hidden @md/plan:inline">100%</span>
 				</Button>
 			</div>
 		</div>

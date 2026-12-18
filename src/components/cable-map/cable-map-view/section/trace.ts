@@ -54,7 +54,7 @@ export function traceCable(index: TraceIndex, id: string): CableTrace | undefine
 	}
 	// An opaque routing code is not an ordered list of rooms or shaft numbers.
 	const tokens = (cable.route ?? "")
-		.split(/→|->|[;>\n|]/)
+		.split(/→|->|[;>\n|]|,\s+/)
 		.map((s) => s.trim())
 		.filter(Boolean);
 	if (key(tokens[0] ?? "") === key(cable.fromRoom)) tokens.shift();

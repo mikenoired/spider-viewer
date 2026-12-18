@@ -1,7 +1,7 @@
 "use client";
 
 import { Link } from "@tanstack/react-router";
-import { BoxIcon, DownloadIcon, FileUpIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
+import { BoxIcon, DownloadIcon, EllipsisIcon, FileUpIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
@@ -14,7 +14,7 @@ import type { AuthSession, UserRole } from "@/lib/auth/shared";
 import { downloadDailyHistoryDocx } from "@/lib/cable-map/functions";
 import { buildDailyHistoryReportFileName } from "@/lib/cable-map/report-utils";
 import type { DashboardData, PriorityRoomListView } from "@/lib/cable-map/shared";
-import { downloadResponseFile } from "@/lib/utils";
+import { cn, downloadResponseFile } from "@/lib/utils";
 
 import { CableTaskImportCard } from "../cable-task-import-card";
 import { InstallationKanbanBoard, KanbanHeader } from "../installation-kanban-board";
@@ -100,6 +100,7 @@ export function CableMapView({
 	const map = "levels" in data ? data : null;
 	const levels = map?.levels;
 	const levelBands = useMemo(() => (levels ? buildLevelBands(levels) : []), [levels]);
+	const [toolsOpen, setToolsOpen] = useState(false);
 	const [flat, setFlat] = useState(false);
 	const view = map ? "map" : "kanban";
 	const snapshotKind = map?.snapshotKind ?? "demolition";
@@ -133,51 +134,83 @@ export function CableMapView({
 		handleDailyReportExport,
 	};
 	return (
-		<Tabs value={view} onValueChange={onViewChange} className="min-h-0 min-w-0 flex-1 gap-0">
-			<div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pb-4">
-				<TabsList aria-label="Вид карты монтажа">
-					<TabsTrigger value="kanban" className="px-3">
+		<Tabs
+			value={view}
+			onValueChange={(value) => {
+				setToolsOpen(false);
+				onViewChange(value);
+			}}
+			className="@container min-h-0 min-w-0 flex-1 gap-0">
+			<div className="flex shrink-0 flex-wrap items-center gap-1 px-2 py-1 max-md:pl-12 @4xl:gap-2 @4xl:px-4 @4xl:pb-4 @4xl:pt-0">
+				<TabsList className="min-h-11 @4xl:min-h-8 pointer-coarse:min-h-11" aria-label="Вид карты монтажа">
+					<TabsTrigger value="kanban" className="px-2 @sm:px-3">
 						Канбан
 					</TabsTrigger>
-					<TabsTrigger value="map" className="px-3">
+					<TabsTrigger value="map" className="px-2 @sm:px-3">
 						Карта
 					</TabsTrigger>
 				</TabsList>
-				<CableTaskImportCard session={session} />
+				<div
+					id="map-actions"
+					className={cn(
+						"order-last w-full flex-wrap items-center justify-between gap-1 max-md:-ml-10 max-md:w-[calc(100%+2.5rem)] @4xl:order-none @4xl:flex @4xl:w-auto @4xl:flex-1 @4xl:gap-2",
+						toolsOpen ? "flex" : "hidden"
+					)}>
+					<CableTaskImportCard session={session} />
 
-				<KanbanHeader
-					connections={data.zoneConnections}
-					lists={data.priorityLists}
-					onSelectList={(list) => {
-						setSelectedList(list);
-						if (map) onViewChange("kanban");
-					}}
-				/>
-				{map?.snapshot ? (
-					<div className="ml-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-						<h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-							<BoxIcon className="size-5 text-sky-600 dark:text-sky-300" aria-hidden="true" />
-							ВВЭР-1000
-						</h2>
-						<div className="flex items-center gap-1">
-							{canExportDailyReport && (
-								<Button
-									variant="ghost"
-									disabled={exportingDailyReport || exportingLevel !== null}
-									onClick={() => void handleDailyReportExport()}
-									aria-label="Выгрузить DOCX за день"
-									title="Выгрузить DOCX за день">
-									{exportingDailyReport ? <LoaderCircleIcon className="animate-spin" /> : <DownloadIcon />}
-									<span className="hidden sm:inline">За день</span>
-								</Button>
-							)}
-							<Button variant="ghost" className="w-28" onClick={() => setFlat((current) => !current)}>
-								{flat ? <BoxIcon /> : <LayersIcon />}
-								{flat ? "3D-карта" : "Схема"}
-							</Button>
+					<KanbanHeader
+						connections={data.zoneConnections}
+						lists={data.priorityLists}
+						onSelectList={(list) => {
+							setSelectedList(list);
+							if (map) onViewChange("kanban");
+						}}
+					/>
+					{map?.snapshot ? (
+						<div className="flex flex-wrap @4xl:ml-auto items-center justify-between gap-x-3 gap-y-1">
+							<h2 className="hidden @2xl:flex items-center gap-2 text-sm font-semibold tracking-tight">
+								<BoxIcon className="size-5 text-sky-600 dark:text-sky-300" aria-hidden="true" />
+								ВВЭР-1000
+							</h2>
+							<div className="flex items-center gap-1">
+								{canExportDailyReport && (
+									<Button
+										variant="ghost"
+										disabled={exportingDailyReport || exportingLevel !== null}
+										onClick={() => void handleDailyReportExport()}
+										aria-label="Выгрузить DOCX за день"
+										title="Выгрузить DOCX за день">
+										{exportingDailyReport ? <LoaderCircleIcon className="animate-spin" /> : <DownloadIcon />}
+										<span className="hidden sm:inline">За день</span>
+									</Button>
+								)}
+							</div>
 						</div>
-					</div>
-				) : null}
+					) : null}
+				</div>
+				{map?.snapshot && (
+					<Button
+						variant="ghost"
+						className="ml-auto min-h-11 min-w-11 px-2 @sm:w-28 @4xl:ml-0 @4xl:min-h-8"
+						aria-label={flat ? "3D-карта" : "Схема"}
+						onClick={() => {
+							setToolsOpen(false);
+							setFlat((current) => !current);
+						}}>
+						{flat ? <BoxIcon /> : <LayersIcon />}
+						<span className="hidden @sm:inline">{flat ? "3D-карта" : "Схема"}</span>
+					</Button>
+				)}
+				<Button
+					variant="ghost"
+					size="icon"
+					className={cn("size-11 @4xl:hidden", !map?.snapshot && "ml-auto")}
+					aria-label="Действия и уведомления"
+					aria-controls="map-actions"
+					aria-expanded={toolsOpen}
+					onClick={() => setToolsOpen((v) => !v)}>
+					<EllipsisIcon />
+				</Button>
 			</div>
 			<TabsContent value="kanban" className="min-h-0 min-w-0 overflow-hidden">
 				<InstallationKanbanBoard

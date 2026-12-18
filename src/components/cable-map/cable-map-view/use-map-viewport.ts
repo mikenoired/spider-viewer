@@ -136,7 +136,8 @@ function useMapDimensions(snapshot: DashboardData["snapshot"], levelCount: numbe
 export function useMapViewport(
 	snapshot: DashboardData["snapshot"],
 	levelCount: number,
-	activeLevel?: string
+	activeLevel?: string,
+	activeRoom?: string
 ) {
 	const dragStateRef = useRef<DragState | null>(null);
 	const offsetRef = useRef({ x: 0, y: 0 });
@@ -521,16 +522,35 @@ export function useMapViewport(
 			const band = Array.from(content?.querySelectorAll<HTMLElement>("[data-level]") ?? []).find(
 				(el) => el.dataset.level === activeLevel
 			);
-			if (!band || !content) return;
-			const rect = band.getBoundingClientRect();
-			const top = rect.top - content.getBoundingClientRect().top;
+			if (!content || !band) return;
+			const room = activeRoom
+				? Array.from(content.querySelectorAll<HTMLElement>('[data-route="true"][data-room-id]')).find(
+						(el) => el.dataset.roomId === activeRoom
+					)
+				: undefined;
+			const rect = (room ?? band).getBoundingClientRect();
+			const origin = content.getBoundingClientRect();
+			const top = rect.top - origin.top;
+			const left = rect.left - origin.left;
 			cancelInertia();
 			setOffset((current) =>
-				clampOffset(current.x, (viewportSize.height - rect.height) / 2 - top, zoomRef.current)
+				clampOffset(
+					room ? (viewportSize.width - rect.width) / 2 - left : current.x,
+					(viewportSize.height - rect.height) / 2 - top,
+					zoomRef.current
+				)
 			);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [activeLevel, cancelInertia, clampOffset, contentSize.height, viewportSize.height]);
+	}, [
+		activeLevel,
+		activeRoom,
+		cancelInertia,
+		clampOffset,
+		contentSize.height,
+		viewportSize.height,
+		viewportSize.width,
+	]);
 
 	const handleViewportPointerDown = useCallback(
 		(event: React.PointerEvent<HTMLDivElement>) => {

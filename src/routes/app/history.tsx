@@ -46,10 +46,16 @@ function HistoryPage() {
 		}
 	}
 	return (
-		<div className="space-y-4">
+		<div className="min-w-0 space-y-4">
 			<details className="rounded border p-3">
-				<summary className="cursor-pointer">Журнал действий аккаунтов</summary>
-				<div className="max-h-96 overflow-auto">
+				<summary className="cursor-pointer pointer-coarse:min-h-11 pointer-coarse:py-2">
+					Журнал действий аккаунтов
+				</summary>
+				<div
+					role="region"
+					aria-label="Журнал действий аккаунтов"
+					tabIndex={0}
+					className="max-h-96 overflow-auto overscroll-x-contain focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
 					<table className="w-full text-sm">
 						<thead>
 							<tr>

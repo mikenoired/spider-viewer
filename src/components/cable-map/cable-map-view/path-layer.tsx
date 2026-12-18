@@ -108,7 +108,7 @@ export const PathArea = memo(function PathArea({
 			role="presentation">
 			{visibleBuckets.map((bucket, index) => (
 				<PathBucketRow
-					status={local?.shaft === bucket.shaft ? local.installationStatus : undefined}
+					status={local?.shaft === bucket.shaft ? (local.installationStatus ?? "neutral") : undefined}
 					key={bucket.shaft}
 					side={side}
 					bucket={bucket}
@@ -125,13 +125,20 @@ function PathBucketRow({
 	y,
 	status,
 }: {
-	status?: "mounted" | "commissioned";
+	status?: "mounted" | "commissioned" | "neutral";
 	side: GraphSide;
 	bucket: GraphBucketView;
 	y: number;
 }) {
 	const shaftX = getShaftX(side);
-	const color = status === "commissioned" ? "#10b981" : status ? "#f97316" : shaftPalette[bucket.shaft].line;
+	const color =
+		status === "commissioned"
+			? "#10b981"
+			: status === "neutral"
+				? "#64748b"
+				: status
+					? "#f97316"
+					: shaftPalette[bucket.shaft].line;
 	const layout = getBucketLayout(side, bucket, shaftX);
 	const countLabel = `${bucket.threadCount} н`;
 	const countWidth = Math.max(34, countLabel.length * 7 + 12);
@@ -155,7 +162,9 @@ function PathBucketRow({
 				y2={y}
 				stroke={color}
 				className={cn(!status && bucket.shaft === 0 ? "dark:stroke-white" : "")}
-				data-installation-status={status}
+				data-route-status={status}
+				data-installation-status={status === "neutral" ? undefined : status}
+				strokeDasharray={status === "neutral" ? "6 4" : undefined}
 				strokeWidth={status ? 4 : 2.4}
 				strokeLinecap="round"
 			/>

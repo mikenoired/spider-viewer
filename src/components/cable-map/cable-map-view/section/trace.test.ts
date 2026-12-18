@@ -61,3 +61,20 @@ it("keeps ambiguous, legacy, missing and out-of-range points unplaced", () => {
 	expect(traceCable(fixture(false), "1")?.stops.at(-1)?.floor).toBeUndefined();
 	expect(traceCable(index, "absent")).toBeUndefined();
 });
+
+it("keeps a neutral route across levels without altering progress or interpreting register codes as coordinates", () => {
+	const index = fixture();
+	const entry = index.entries.get("1")!;
+	entry.cable.route = "А101 → А102, А101";
+	entry.cable.progress = 42;
+	expect(traceCable(index, "1")?.stops.map((s) => s.floor?.id)).toEqual([
+		"unit:0",
+		"unit:19.2",
+		"containment:19.34",
+	]);
+	expect(entry.cable.installationStatus).toBeUndefined();
+	expect(entry.cable.progress).toBe(42);
+	entry.cable.route = "12.3/1, 2/5, 6.7/2";
+	expect(traceCable(index, "1")?.stops.filter((s) => s.floor)).toHaveLength(2);
+	expect(traceCable(index, "1")?.cable.route).toBe(entry.cable.route);
+});

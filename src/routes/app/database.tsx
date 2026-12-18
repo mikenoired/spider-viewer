@@ -82,12 +82,12 @@ function CableSearch() {
 	}
 
 	return (
-		<section className="flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
+		<section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]">
 			<h1 className="sr-only">Состояние кабелей</h1>
 			<div className="shrink-0 bg-muted/50 px-1 py-1">
 				<form
 					role="search"
-					className="flex items-center gap-1 sm:max-w-md"
+					className="flex items-center gap-1 sm:max-w-md pointer-coarse:[&_button]:min-w-11"
 					onSubmit={(event) => {
 						event.preventDefault();
 						submit(input);
@@ -188,7 +188,7 @@ function CableHead({
 								}
 								onClick={() => onSort(field)}
 								className={cn(
-									"flex min-h-6 w-full min-w-0 items-center gap-1 px-2 text-left enabled:hover:bg-accent-foreground/10 focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2",
+									"flex min-h-6 w-full min-w-0 pointer-coarse:min-h-11 items-center gap-1 px-2 text-left enabled:hover:bg-accent-foreground/10 focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2",
 									field === "progress" && "justify-end text-right",
 									fit &&
 										"px-1 max-sm:flex-col max-sm:items-start max-sm:justify-start max-sm:py-0.5 max-sm:text-left"
@@ -322,7 +322,7 @@ function CableTable({
 								</p>
 							) : null}
 							{failed ? (
-								<div className="sticky left-0 flex w-fit items-center gap-2 px-2 py-1">
+								<div className="sticky left-0 flex w-fit max-w-[100vw] flex-wrap items-center gap-2 px-2 py-1">
 									<p role="alert" className="text-sm">
 										Не удалось загрузить кабели.
 									</p>

@@ -4,9 +4,11 @@ import type { ProgressCounts } from "./progress";
 export function InstallationProgress({
 	counts,
 	overall = false,
+	compact = false,
 }: {
 	counts: ProgressCounts;
 	overall?: boolean;
+	compact?: boolean;
 }) {
 	const { total, mounted, commissioned, remaining, priority, outstanding, mountPercent, commissionPercent } =
 		counts;
@@ -26,7 +28,8 @@ export function InstallationProgress({
 			<div
 				className={cn(
 					"flex items-center justify-between gap-2",
-					overall && "flex-1 basis-full sm:basis-auto"
+					overall && "flex-1 basis-full sm:basis-auto",
+					compact && "flex-wrap"
 				)}>
 				<span className="shrink-0 font-medium">
 					{overall ? "Монтаж" : "Монтаж этажа"} · {mounted}/{total}
@@ -39,7 +42,8 @@ export function InstallationProgress({
 				</div>
 				<b>{total ? mountPercent.toLocaleString("ru-RU") + "%" : "—"}</b>
 			</div>
-			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+			<div
+				className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-1", compact && "sr-only")}>
 				<span>
 					<span aria-hidden="true" className="mr-1 inline-block size-2 rounded-full bg-orange-500" />
 					Без наладки · {mounted - commissioned}

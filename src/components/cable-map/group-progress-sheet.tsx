@@ -236,6 +236,7 @@ function GroupProgressTrigger({
 							<span
 								key={room.id}
 								title={room.roomName}
+								data-room-id={room.id}
 								data-route={selection?.trace?.stops.some((stop) => stop.roomId === room.id)}
 								onMouseEnter={() => onHoverRoom?.(room.id)}
 								onMouseLeave={() => onHoverRoom?.(null)}
@@ -244,7 +245,9 @@ function GroupProgressTrigger({
 									selection?.priorityOnly && !room.cables.some((c) => c.priority) && "opacity-30",
 									selection?.trace?.cable.installationStatus === "commissioned"
 										? "data-[route=true]:bg-emerald-500/25 data-[route=true]:ring-2 data-[route=true]:ring-emerald-500"
-										: "data-[route=true]:bg-orange-500/25 data-[route=true]:ring-2 data-[route=true]:ring-orange-500",
+										: selection?.trace?.cable.installationStatus === "mounted"
+											? "data-[route=true]:bg-orange-500/25 data-[route=true]:ring-2 data-[route=true]:ring-orange-500"
+											: "data-[route=true]:bg-slate-400/25 data-[route=true]:ring-2 data-[route=true]:ring-slate-500",
 									highlightedRoomId === room.id &&
 										"ring-2 ring-amber-400 ring-offset-1 ring-offset-background",
 									room.priorityAuthors.length > 0 &&
@@ -372,7 +375,7 @@ function GroupProgressControls({
 	);
 }
 
-type RouteAction = { show: (id: string) => void; disabled: boolean };
+type RouteAction = { selectedId?: string; show: (id: string) => void; disabled: boolean };
 function CableProgressEditor({
 	routeAction,
 	roomId,
@@ -391,10 +394,10 @@ function CableProgressEditor({
 	const metaParts = [cable.cableNumber, cable.cableJournal].filter(Boolean);
 
 	return (
-		<div className="grid gap-3 rounded-lg border bg-background/80 p-3 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:items-center">
+		<div className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border bg-background/80 p-3 wrap-anywhere sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] sm:items-center">
 			<div className="min-w-0 space-y-2">
 				<div className="flex flex-wrap items-center gap-2">
-					<div className="min-w-0 flex-1 text-sm font-medium break-words text-foreground">
+					<div className="min-w-0 basis-full text-sm font-medium wrap-anywhere text-foreground sm:flex-1">
 						{cable.cableLabel}
 					</div>
 					<Badge variant="outline">{shaftBucketLabels[cable.shaft]}</Badge>
@@ -421,10 +424,11 @@ function CableProgressEditor({
 							type="button"
 							size="sm"
 							variant="outline"
+							aria-pressed={routeAction.selectedId === cable.id}
 							disabled={routeAction.disabled}
 							onClick={() => routeAction.show(cable.id)}>
 							<RouteIcon />
-							Показать путь
+							{routeAction.selectedId === cable.id ? "Скрыть путь" : "Показать путь"}
 						</Button>
 					)}
 					{routeAction?.disabled && <span className="text-xs">Сначала сохраните или сбросьте изменения</span>}
@@ -637,7 +641,9 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 	const markedRow =
 		selection?.trace?.cable.installationStatus === "commissioned"
 			? "data-[route=true]:bg-emerald-500/15 data-[route=true]:shadow-[inset_3px_0_#10b981]"
-			: "data-[route=true]:bg-orange-500/15 data-[route=true]:shadow-[inset_3px_0_#f97316]";
+			: selection?.trace?.cable.installationStatus === "mounted"
+				? "data-[route=true]:bg-orange-500/15 data-[route=true]:shadow-[inset_3px_0_#f97316]"
+				: "data-[route=true]:bg-slate-400/15 data-[route=true]:shadow-[inset_3px_0_#64748b]";
 	const router = useRouter();
 	const [open, setOpen] = useState(false);
 	const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
@@ -788,7 +794,7 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 
 				<SheetContent
 					side="bottom"
-					className="max-h-[85vh] w-full rounded-t-[28px] border-x border-t pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:max-w-none">
+					className="max-h-[85dvh] w-full min-w-0 rounded-t-[28px] border-x border-t pb-[calc(env(safe-area-inset-bottom)+1rem)] sm:max-w-none">
 					<SheetHeader>
 						<SheetTitle>Помещения уровня {group.level}</SheetTitle>
 						<SheetDescription>
@@ -826,6 +832,7 @@ export const GroupProgressSheet = memo(function GroupProgressSheet({
 							routeAction={
 								onShowRoute
 									? {
+											selectedId: selection?.trace?.cable.id,
 											disabled: isDirty || pending,
 											show: (id) => {
 												handleOpenChange(false);

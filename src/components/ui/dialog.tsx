@@ -36,6 +36,9 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
 	);
 }
 
+export const dialogViewportClasses =
+	"fixed top-[calc(var(--app-visual-top,0px)+var(--app-visual-height,100dvh)/2)] left-1/2 z-[120] grid max-h-[calc(var(--app-visual-height,100dvh)-2*max(1rem,env(safe-area-inset-top),env(safe-area-inset-bottom)))] w-[calc(100%-2*max(1rem,env(safe-area-inset-left),env(safe-area-inset-right)))] -translate-x-1/2 -translate-y-1/2 grid-cols-1 overflow-y-auto overscroll-contain wrap-anywhere";
+
 function DialogContent({
 	className,
 	children,
@@ -50,16 +53,17 @@ function DialogContent({
 			<DialogPrimitive.Content
 				data-slot="dialog-content"
 				className={cn(
-					"fixed top-1/2 left-1/2 z-[120] grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+					dialogViewportClasses,
+					"gap-4 rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
 					className
 				)}
 				{...props}>
 				{children}
 				{showCloseButton && (
 					<DialogPrimitive.Close data-slot="dialog-close" asChild>
-						<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
+						<Button variant="ghost" className="absolute top-2 right-2 pointer-coarse:size-11" size="icon-sm">
 							<XIcon />
-							<span className="sr-only">Close</span>
+							<span className="sr-only">Закрыть</span>
 						</Button>
 					</DialogPrimitive.Close>
 				)}
@@ -84,14 +88,14 @@ function DialogFooter({
 		<div
 			data-slot="dialog-footer"
 			className={cn(
-				"-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+				"-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-wrap [&_button]:max-w-full [&_button]:whitespace-normal sm:flex-row sm:justify-end",
 				className
 			)}
 			{...props}>
 			{children}
 			{showCloseButton && (
 				<DialogPrimitive.Close asChild>
-					<Button variant="outline">Close</Button>
+					<Button variant="outline">Закрыть</Button>
 				</DialogPrimitive.Close>
 			)}
 		</div>
@@ -102,7 +106,7 @@ function DialogTitle({ className, ...props }: React.ComponentProps<typeof Dialog
 	return (
 		<DialogPrimitive.Title
 			data-slot="dialog-title"
-			className={cn("text-base leading-none font-medium", className)}
+			className={cn("text-base leading-snug font-medium pointer-coarse:pr-9", className)}
 			{...props}
 		/>
 	);

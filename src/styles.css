@@ -292,3 +292,19 @@
     transition-duration: .01ms !important;
   }
 }
+
+/* Leave dense calendar cells and the scale of the diagram under their own layout rules. */
+@media (pointer: coarse) {
+  :root { --glass-filter: saturate(115%) blur(5px); }
+  :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) {
+    font-size: 1rem;
+    min-height: 2.75rem;
+  }
+  :is([data-slot="button"][data-size="default"], [data-slot="button"][data-size="icon"]):not([data-day], [role="combobox"] [data-slot="button"], [data-slot="calendar"] *) {
+    min-height: 2.75rem;
+  }
+  [data-slot="button"][data-size="icon"]:not([data-day], [data-slot="calendar"] *) { min-width: 2.75rem; }
+}
+@media (update: slow), (prefers-reduced-motion: reduce) {
+  :root { --glass-filter: none; }
+}

@@ -70,7 +70,7 @@ function TaskDeadlineField({
 					value={value}
 					placeholder="дд.мм.гггг"
 					inputMode="numeric"
-					className="pr-9"
+					className="pr-9 pointer-coarse:pr-12"
 					aria-invalid={value ? !date : undefined}
 					onChange={(event) => onChange(event.target.value)}
 					onKeyDown={(event) => {
@@ -87,14 +87,18 @@ function TaskDeadlineField({
 							type="button"
 							variant="ghost"
 							size="icon-sm"
-							className="absolute top-0 right-0"
+							className="absolute top-0 right-0 pointer-coarse:size-11"
 							disabled={disabled}
 							aria-label="Выбрать плановый срок">
 							<CalendarIcon />
 						</Button>
 					</PopoverTrigger>
-					<PopoverContent align="end" className="z-[121] w-auto overflow-hidden p-0">
+					<PopoverContent
+						align="end"
+						collisionPadding={8}
+						className="z-[121] max-h-(--radix-popover-content-available-height) w-auto max-w-[calc(100vw-1rem)] overflow-auto overscroll-contain p-0">
 						<Calendar
+							className="pointer-coarse:[--cell-size:min(2.75rem,calc((100vw-2rem)/7))]"
 							mode="single"
 							locale={ru}
 							selected={date}
@@ -133,7 +137,9 @@ function TaskImportAnalysisSummary({
 			</div>
 			{analysis.rowErrors?.length ? (
 				<details className="rounded border p-2" open>
-					<summary className="cursor-pointer">Ошибки распознавания · {analysis.rowErrors.length}</summary>
+					<summary className="cursor-pointer pointer-coarse:min-h-11">
+						Ошибки распознавания · {analysis.rowErrors.length}
+					</summary>
 					<ul className="max-h-56 overflow-auto pl-2">
 						{analysis.rowErrors.map((row, index) => (
 							<li key={index}>
@@ -186,7 +192,7 @@ function TaskImportAnalysisSummary({
 			) : null}
 			{hasProblemPositions ? (
 				<details className="rounded border bg-background p-2">
-					<summary className="cursor-pointer font-medium">
+					<summary className="cursor-pointer pointer-coarse:min-h-11 font-medium">
 						Проблемные позиции не попадут в карточку. Найденные можно импортировать.
 					</summary>
 					{analysis.missing.length > 0 ? (
@@ -323,7 +329,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 			<DialogContent
 				aria-describedby={undefined}
 				showCloseButton={!busy && !rereadingDocument}
-				className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-y-auto sm:max-w-2xl lg:max-w-5xl">
+				className="sm:max-w-2xl lg:max-w-5xl">
 				<DialogHeader className="pr-8">
 					<DialogTitle>Сформировать задание</DialogTitle>
 				</DialogHeader>
@@ -340,9 +346,10 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 							/>
 						</Field>
 						<Field>
-							<FieldLabel>Приоритет</FieldLabel>
+							<FieldLabel htmlFor="cable-task-priority">Приоритет</FieldLabel>
 							<select
-								className="h-9 rounded-md border bg-background px-3"
+								className="h-9 min-w-0 max-w-full rounded-md border bg-background px-3"
+								id="cable-task-priority"
 								value={priority}
 								onChange={(event) => setPriority(event.target.value as TaskPriority)}
 								disabled={busy}>
@@ -421,7 +428,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 								<label className="grid gap-1">
 									<span className="text-xs font-medium">Куда добавить загруженный список</span>
 									<select
-										className="h-9 rounded-md border bg-background px-3"
+										className="h-9 min-w-0 max-w-full rounded-md border bg-background px-3"
 										value={stage}
 										onChange={(event) => setStage(event.target.value as PriorityListKanbanStatus)}>
 										{analysis.allowedStages.map((item) => (
@@ -440,7 +447,7 @@ export function CableTaskImportCard({ session }: { session: AuthSession }) {
 						</div>
 					) : null}
 
-					<div className="flex flex-wrap items-center gap-2 border-t pt-4">
+					<div className="flex flex-wrap items-center gap-2 border-t pt-4 max-sm:[&_button]:h-auto max-sm:[&_button]:w-full max-sm:[&_button]:py-2 max-sm:[&_button]:whitespace-normal">
 						<Button
 							type="button"
 							variant="outline"
