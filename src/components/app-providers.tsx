@@ -63,7 +63,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 	}, []);
 
 	return (
-		<ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} storageKey="theme">
+		<ThemeProvider attribute={["class", "data-theme"]} defaultTheme="system" enableSystem storageKey="theme">
 			<TooltipProvider>
 				{children}
 				<Toaster />

@@ -24,9 +24,10 @@ export function ThemeToggle({ className }: { className?: string }) {
 			variant="outline"
 			size="icon-sm"
 			className={cn(className)}
-			onClick={() => setTheme(isDark ? "light" : "dark")}
-			aria-label={isDark ? "Включить светлую тему" : "Включить тёмную тему"}>
-			{isDark ? <SunIcon /> : <MoonIcon />}
+			onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+			aria-label={!mounted ? "Переключить тему" : isDark ? "Включить светлую тему" : "Включить тёмную тему"}>
+			<SunIcon className="hidden dark:block" aria-hidden="true" />
+			<MoonIcon className="dark:hidden" aria-hidden="true" />
 		</Button>
 	);
 }
