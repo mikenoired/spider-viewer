@@ -72,6 +72,7 @@
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
+  --login-light: oklch(0.61 0.125 210);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -110,6 +111,7 @@
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
+  --login-light: oklch(0.89 0.113 196);
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -313,7 +315,6 @@
   --login-surface: color-mix(in oklab, var(--background) 95%, var(--chart-3));
   --login-accent: color-mix(in oklab, var(--chart-2) 53%, var(--chart-3));
   --login-line: color-mix(in oklab, var(--chart-3) 68%, var(--background));
-  --login-light: oklch(0.61 0.125 210);
   --ring: var(--login-accent);
   --input: color-mix(in oklab, var(--foreground) 53%, var(--card));
   display: flex;
@@ -329,7 +330,6 @@
   --login-surface: oklch(0.235 0.034 234);
   --login-accent: oklch(0.81 0.105 192);
   --login-line: oklch(0.72 0.085 222);
-  --login-light: oklch(0.89 0.113 196);
   --card: color-mix(in oklab, var(--login-surface) 85%, var(--background));
 }
 
@@ -411,20 +411,69 @@
     view-transition-name: login-floors;
   }
 
+  :root:active-view-transition-type(login)::view-transition {
+    background:
+      radial-gradient(ellipse at center, color-mix(in oklab, var(--login-light) 40%, transparent), transparent 75%),
+      color-mix(in oklab, var(--background) 94%, var(--login-light));
+  }
+
+  /* Reveal the soft gradient only at peak zoom, without filtering either page. */
+  :root:active-view-transition-type(login)::view-transition-group(root) {
+    background: color-mix(in oklab, var(--background) 91%, var(--login-light));
+    animation: login-mist 660ms ease-in-out both;
+  }
+
+  /* Pan from the captured grid position while zooming around the SVG centre. */
+  :root:active-view-transition-type(login)::view-transition-group(login-floors) {
+    animation: login-center 420ms ease-in-out both;
+  }
+
   :root:active-view-transition-type(login)::view-transition-old(login-floors) {
-    animation: login-expand 480ms ease-out both;
+    --login-zoom: 7;
+    animation:
+      login-expand 540ms cubic-bezier(0.58, 0.04, 0.85, 0.42) both,
+      login-depart 140ms 400ms ease-in both;
+  }
+
+  @media (width < 56rem) {
+    :root:active-view-transition-type(login)::view-transition-old(login-floors) {
+      --login-zoom: 12;
+    }
+  }
+
+  @media (width < 56rem) and (height < 41rem) {
+    /* Capture the normally hidden drawing without moving the form. */
+    :root:active-view-transition-type(login) .login-floors {
+      display: block;
+      position: fixed;
+      inset: 0;
+      margin: auto;
+    }
+
+    :root:active-view-transition-type(login)::view-transition-group(login-floors) {
+      animation: login-arrive 160ms ease-out both;
+    }
   }
 
   :root:active-view-transition-type(login)::view-transition-old(root) {
-    animation: login-depart 480ms ease-out both;
+    animation: login-depart 210ms ease-out both;
   }
 
   :root:active-view-transition-type(login)::view-transition-new(root) {
-    animation: login-arrive 480ms ease-out both;
+    animation: login-arrive 170ms 490ms ease-out both;
+  }
+
+  @keyframes login-center {
+    to { transform: translate(calc(50vw - 50%), calc(50vh - 50%)); }
+  }
+
+  @keyframes login-mist {
+    58%, 100% { opacity: 1; }
+    77% { opacity: 0; }
   }
 
   @keyframes login-expand {
-    to { opacity: 0; transform: scale(1.15); }
+    to { transform: scale(var(--login-zoom)); }
   }
 
   @keyframes login-depart {
@@ -432,6 +481,6 @@
   }
 
   @keyframes login-arrive {
-    from { opacity: 0; transform: scale(0.99); }
+    from { opacity: 0; }
   }
 }
